@@ -84,6 +84,9 @@ enum AppTranslationExportError: LocalizedError, Equatable {
 /// sitting directly at the workspace root exports under its own name, one
 /// nested a group or more deep carries its ancestor group names with it
 /// (flattened with underscores for XML, as real nested objects for JSON).
+///
+/// Escaping and placeholder behavior are documented in `docs/EXPORT_FORMATS.md`.
+/// Format placeholders (`%1$s`, `%@`, etc.) are emitted unchanged today.
 class ExportAppTranslationsUsecase {
   private let repo: WSTranslationRepo
 
