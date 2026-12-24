@@ -100,9 +100,28 @@ Import does **not** normalize placeholders when saving; parsed value strings are
 
 ---
 
-## Placeholder and format-string behavior (current)
+## Canonical placeholder representation (#42 task 2)
 
-Replcat does **not** define a canonical in-app representation for format arguments. Whatever translators type is what is stored in Core Data and what export writes (after markup escape).
+Implementation: `LocalizationFormatPlaceholder.swift` (`canonicalize`, `parse`).
+
+| Role | Rule |
+| ---- | ---- |
+| **Canonical storage target** | Android-style `printf` letters: `%n$s`, `%n$d`, `%n$f`, non-positional `%s` / `%d` / `%f`, literal `%%`. |
+| **Apple → canonical** | `%n$@` and `%@` → string forms with `s`. |
+| **Already Android-shaped** | `%n$s`, `%d`, etc. unchanged (idempotent). |
+| **Integers** | `%i` normalizes to `%d`. |
+| **Not converted** | `{name}`, `{{var}}`, HTML, width/precision (`%.2f`), unsupported letters (`%x`, `%c`, …). |
+| **Literal `%`** | `%%` is one literal percent. A `%` not followed by a recognized specifier (and not a second `%`) stays in the text—e.g. `50% off` without a trailing argument letter. |
+| **Trailing `%`** | `incompleteSpecifier` (no silent fix). |
+| **Migration** | No Core Data rewrite: call `canonicalize` when importing or before save/export (tasks 3+). `LocalizationFormatPlaceholderSourceHint` reserved for stricter Apple/Android import paths. |
+
+Export still emits stored text unchanged until task 3 wires `canonicalize` / `render` into `ExportAppTranslationsUsecase`.
+
+---
+
+## Placeholder and format-string behavior (current export)
+
+Until export normalization lands, whatever is stored in Core Data is what export writes (after markup escape), even if it is not canonical.
 
 | Concern | Current behavior |
 | ------- | ------------------ |
@@ -145,10 +164,11 @@ Symmetric **import** hook (optional): canonicalize after `unescape*` and before 
 
 | Area | File |
 | ---- | ---- |
+| Canonical placeholders | `Replcat/Data/Usecase/Workspace/Translations/LocalizationFormatPlaceholder.swift` |
 | Export | `Replcat/Data/Usecase/Workspace/Translations/ExportAppTranslationsUsecase.swift` |
 | Paths | `Replcat/Data/Usecase/Workspace/Translations/AppTranslationPathing.swift` |
 | Import | `Replcat/Data/Usecase/Workspace/Translations/ImportAppTranslationsUsecase.swift` |
 | Values / overrides | `Replcat/Data/Usecase/Workspace/Translations/TranslationValueUsecase.swift`, `TranslationValueDTO.swift` |
 | Override UI | `Replcat/Features/Translations/Key/Detail/EditTranslationsViewModel.swift`, `PerAppOverridesSection.swift` |
 | Format picker | `TranslationExportFormat` in `ExportAppTranslationsUsecase.swift` |
-| Tests (paths/collisions, not placeholders) | `ReplcatTests/AppTranslationExportTests.swift`, `ReplcatTests/ImportExportUsecaseTests.swift` |
+| Tests | `ReplcatTests/LocalizationFormatPlaceholderTests.swift`, `ReplcatTests/AppTranslationExportTests.swift`, `ReplcatTests/ImportExportUsecaseTests.swift` |
