@@ -65,7 +65,20 @@ enum LocalizationFormatPlaceholder {
     _ = hint
     switch parse(value) {
     case .success(let segments):
-      return .success(serializeCanonical(segments))
+      return .success(serialize(segments, for: .json))
+    case .failure(let error):
+      return .failure(error)
+    }
+  }
+
+  /// Normalizes recognized specifiers, then emits the target platform's letters.
+  static func render(
+    _ value: String,
+    for format: TranslationExportFormat
+  ) -> Result<String, LocalizationFormatPlaceholderError> {
+    switch parse(value) {
+    case .success(let segments):
+      return .success(serialize(segments, for: format))
     case .failure(let error):
       return .failure(error)
     }
@@ -135,8 +148,12 @@ enum LocalizationFormatPlaceholder {
 
   // MARK: - Private
 
-  private static func serializeCanonical(_ segments: [LocalizationFormatSegment]) -> String {
-    segments.map { segment in
+  private static func serialize(
+    _ segments: [LocalizationFormatSegment],
+    for format: TranslationExportFormat
+  ) -> String {
+    let useAppleObjectSpecifier = format == .strings
+    return segments.map { segment in
       switch segment {
       case .literal(let text):
         return text
@@ -145,9 +162,12 @@ enum LocalizationFormatPlaceholder {
       case .specifier(let spec):
         let letter: Character
         switch spec.kind {
-        case .string: letter = "s"
-        case .integer: letter = "d"
-        case .double: letter = "f"
+        case .string:
+          letter = useAppleObjectSpecifier ? "@" : "s"
+        case .integer:
+          letter = "d"
+        case .double:
+          letter = "f"
         }
         if let position = spec.position {
           return "%\(position)$\(letter)"

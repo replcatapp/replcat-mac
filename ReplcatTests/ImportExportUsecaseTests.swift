@@ -44,6 +44,43 @@ final class ImportExportUsecaseTests: XCTestCase {
     XCTAssertFalse(json.contains("Title"))
   }
 
+  func testExportMapsSharedPlaceholdersPerPlatform() async throws {
+    let workspace = UUID()
+    let android = try await repoApp(
+      name: "Android",
+      workspaceId: workspace,
+      platform: SupportedPlatforms.ANDROID.id
+    )
+    let ios = try await repoApp(name: "iOS", workspaceId: workspace, platform: SupportedPlatforms.IOS.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "orders", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    _ = try await repo.upsertValue(
+      keyId: key.id,
+      lang: "en",
+      value: "%2$s ordered %1$d",
+      translatedBy: "test",
+      appId: nil
+    )
+
+    let xml = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: android.id,
+      lang: "en",
+      format: .xml
+    )
+    XCTAssertTrue(xml.contains("%2$s ordered %1$d"))
+    XCTAssertFalse(xml.contains("%@"))
+
+    let strings = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: ios.id,
+      lang: "en",
+      format: .strings
+    )
+    XCTAssertTrue(strings.contains("%2$@ ordered %1$d"))
+    XCTAssertFalse(strings.contains("%2$s"))
+  }
+
   func testJSONExportKeepsParentStringAndNestedKeys() async throws {
     let workspace = UUID()
     let app = try await repoApp(name: "Web", workspaceId: workspace, platform: SupportedPlatforms.REACT.id)

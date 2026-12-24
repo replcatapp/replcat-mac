@@ -80,6 +80,33 @@ final class LocalizationFormatPlaceholderTests: XCTestCase {
     }
   }
 
+  func testRenderUsesObjectSpecifierOnAppleStringsOnly() throws {
+    let stored = "%2$s ordered %1$d"
+    XCTAssertEqual(
+      try LocalizationFormatPlaceholder.render(stored, for: .xml).get(),
+      "%2$s ordered %1$d"
+    )
+    XCTAssertEqual(
+      try LocalizationFormatPlaceholder.render(stored, for: .json).get(),
+      "%2$s ordered %1$d"
+    )
+    XCTAssertEqual(
+      try LocalizationFormatPlaceholder.render(stored, for: .strings).get(),
+      "%2$@ ordered %1$d"
+    )
+  }
+
+  func testRenderNormalizesAppleSyntaxBeforeEmittingAndroid() throws {
+    XCTAssertEqual(
+      try LocalizationFormatPlaceholder.render("%1$@", for: .xml).get(),
+      "%1$s"
+    )
+    XCTAssertEqual(
+      try LocalizationFormatPlaceholder.render("%1$@", for: .strings).get(),
+      "%1$@"
+    )
+  }
+
   func testParseSegmentsRoundTripForCanonical() throws {
     let value = "%2$s bought %1$d"
     let segments = try LocalizationFormatPlaceholder.parse(value).get()

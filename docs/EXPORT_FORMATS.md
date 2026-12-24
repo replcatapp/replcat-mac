@@ -115,25 +115,31 @@ Implementation: `LocalizationFormatPlaceholder.swift` (`canonicalize`, `parse`).
 | **Trailing `%`** | `incompleteSpecifier` (no silent fix). |
 | **Migration** | No Core Data rewrite: call `canonicalize` when importing or before save/export (tasks 3+). `LocalizationFormatPlaceholderSourceHint` reserved for stricter Apple/Android import paths. |
 
-Export still emits stored text unchanged until task 3 wires `canonicalize` / `render` into `ExportAppTranslationsUsecase`.
+Export calls `LocalizationFormatPlaceholder.render` in `ExportAppTranslationsUsecase.valueForExport` **before** markup escape:
+
+| Export format | String arguments emitted |
+| ------------- | ------------------------ |
+| Android XML | `%1$s`, `%s` (canonical) |
+| Apple `.strings` | `%1$@`, `%@` |
+| JSON | canonical `s` / `d` / `f` (no `@` conversion) |
+
+Malformed placeholders surface as `AppTranslationExportError.invalidPlaceholder`.
 
 ---
 
-## Placeholder and format-string behavior (current export)
+## Placeholder and format-string behavior (export)
 
-Until export normalization lands, whatever is stored in Core Data is what export writes (after markup escape), even if it is not canonical.
-
-| Concern | Current behavior |
-| ------- | ------------------ |
-| Android `String.format` / `getString` | Expects e.g. `%1$s`, `%2$d`. Export emits stored text as-is. |
-| Apple `String(format:)`, `NSString` | Object arguments expect `%@` / `%n$@`; `%s` is C-string style and is **not** converted today. |
+| Concern | Behavior |
+| ------- | -------- |
+| Android `String.format` / `getString` | Stored `%1$s` / legacy `%1$@` → `%1$s` in XML. |
+| Apple `String(format:)`, `NSString` | Stored `%1$s` / `%@` → `%1$@` / `%@` in `.strings`. |
 | Positional order | Preserved literally; no reordering. |
 | Literal percent | `%%` preserved if present in storage. |
 | Non-printf templates (`{name}`, `{{x}}`) | Preserved; no special handling. |
 | Per-app override | Full string replacement; same passthrough + escape as default. |
 | AI translate | `TranslationAIPromptBuilder` instructs the model to preserve placeholders exactly (`%@`, `%d`, `{name}`, etc.). |
 
-**Gap (issue #42):** sharing one logical string across Android and iOS requires either manually maintaining different specifiers (`%1$s` vs `%1$@`) or using per-app overrides. Export does not map between platform specifier conventions.
+Import still stores file text as parsed (canonicalize on import is a follow-up).
 
 ---
 
@@ -144,19 +150,7 @@ Before rendering, `validate` may throw `AppTranslationExportError`:
 - **Duplicate output identity** for the same format (path collision after flattening / dot paths / JSON segment join).
 - **`invalidJSON`** only if `JSONSerialization` fails after tree build (not placeholder-related).
 
-Malformed or unsupported placeholders do **not** currently fail export.
-
----
-
-## Suggested hook for future work (#42)
-
-Normalize or render placeholders in one place **after** resolving the effective value and **before** format-specific escaping:
-
-```text
-effectiveValue → [future: LocalizationFormatPlaceholder.render(..., format)] → escape* → file
-```
-
-Symmetric **import** hook (optional): canonicalize after `unescape*` and before `TranslationValueUsecase.save`.
+Malformed or unsupported placeholders fail export via `invalidPlaceholder`.
 
 ---
 
