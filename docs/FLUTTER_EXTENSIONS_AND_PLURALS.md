@@ -24,7 +24,7 @@ Replcat keeps one **workspace** of keys and values; export must produce valid pe
 | Android / iOS main app | XML / `.strings` / JSON as before |
 | Plural ARB objects, `@metadata` | Import **rejects** non-string ARB values |
 | Extension-specific resource paths | **Not automated** — export is one file per Replcat app row |
-| `.stringsdict` / `<plurals>` | **Not implemented** |
+| `.stringsdict` / `<plurals>` | **Export** from stored plural JSON (iOS `.stringsdict`, Android `<plurals>`, ARB ICU) |
 
 ---
 
@@ -116,14 +116,14 @@ Plural messages are stored in the **same** `TranslationValueEntity.value` string
 - Valid `{"plural":…}` → `.plural`
 - Invalid JSON / invalid shape → error with reason (for export/import UI)
 
-### Export mapping (task 4 — not built yet)
+### Export mapping (task 4)
 
-| Platform | Planned output |
-| -------- | -------------- |
-| Flutter ARB | ICU `{count, plural, one{…} other{…}}` + `@key` placeholders |
-| Android XML | `<plurals name="…"><item quantity="one">…</item>…</plurals>` |
-| iOS | `.stringsdict` plist XML per key |
-| JSON / `.strings` (simple) | Error or flat `other` only with warning — TBD |
+| Platform | Output |
+| -------- | ------ |
+| Flutter ARB | ICU `{count, plural, …}` + `@key` `placeholders` metadata |
+| Android XML | `<plurals>` with `quantity` per stored category |
+| iOS | **`.stringsdict`** export (plural keys only); plain keys stay in `.strings` |
+| JSON / `.strings` | Error — use nested JSON only for plain strings; plurals need formats above |
 
 Plural rules follow **platform locale data**, not 1:1 category names across Android and iOS.
 
@@ -133,9 +133,8 @@ Plural rules follow **platform locale data**, not 1:1 category names across Andr
 
 - No automatic copy into Xcode / Gradle project paths.
 - No ARB plural / `@` metadata import.
-- No `.stringsdict` or `<plurals>` export.
+- No `.stringsdict` import; ARB plural objects not imported from files.
 - Editor does not yet offer a dedicated plural UI — authors can paste canonical JSON for prototyping.
-- Export fails with a clear error when a stored plural envelope is detected (no silent JSON in ARB/XML).
 
 ---
 
@@ -144,6 +143,6 @@ Plural rules follow **platform locale data**, not 1:1 category names across Andr
 - [x] Document current ARB support and native extension packaging (this file)
 - [x] Decide extension association (multiple Replcat apps + inclusion/overrides)
 - [x] Define canonical plural model (`LocalizationPluralMessage`)
-- [ ] Map plurals to Android / iOS / ARB export
+- [x] Map plurals to Android / iOS / ARB export
 - [ ] Exporter tests for plurals and extension-targeted strings
 - [ ] User-facing setup guide in app UI (export path hints)

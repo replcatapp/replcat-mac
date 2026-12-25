@@ -351,6 +351,7 @@ struct AppDetailScreen: View {
       case .xml: return .xml
       case .json, .arb: return .json
       case .strings: return UTType(filenameExtension: "strings") ?? .plainText
+      case .stringsdict: return UTType(filenameExtension: "stringsdict") ?? .xml
     }
   }
 

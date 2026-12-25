@@ -152,7 +152,7 @@ private extension TranslationExportFormat {
   var previewKeyLabel: String {
     switch self {
     case .xml: return "XML name"
-    case .strings: return ".strings key"
+    case .strings, .stringsdict: return ".strings key"
     case .json: return "JSON path"
     case .arb: return "ARB key"
     }

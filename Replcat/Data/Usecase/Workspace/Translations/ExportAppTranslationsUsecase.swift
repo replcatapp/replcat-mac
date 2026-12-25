@@ -17,6 +17,8 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
   case json
   /// Apple's classic `.strings` table (`"key" = "value";`).
   case strings
+  /// Apple plural rules (`Localizable.stringsdict`).
+  case stringsdict
   /// Flutter ARB (`app_en.arb`) for `gen-l10n`.
   case arb
 
@@ -27,6 +29,7 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
       case .xml: return "XML"
       case .json: return "JSON"
       case .strings: return ".strings"
+      case .stringsdict: return ".stringsdict"
       case .arb: return "ARB"
     }
   }
@@ -35,7 +38,7 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
   var usesFlatResourceNames: Bool {
     switch self {
     case .xml, .arb: return true
-    case .json, .strings: return false
+    case .json, .strings, .stringsdict: return false
     }
   }
 
@@ -46,7 +49,7 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
       case SupportedPlatforms.ANDROID.id:
         return [.xml, .json]
       case SupportedPlatforms.IOS.id:
-        return [.strings, .json]
+        return [.strings, .stringsdict, .json]
       case SupportedPlatforms.REACT.id:
         return [.json]
       case SupportedPlatforms.FLUTTER.id:
@@ -72,11 +75,14 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
     let base: String
     switch self {
       case .xml: base = "strings"
-      case .strings: base = "Localizable"
+      case .strings, .stringsdict: base = "Localizable"
       case .json: base = "translations"
       case .arb: base = "app"
     }
     let suffix = isDefaultLang ? "" : "-\(lang)"
+    if self == .stringsdict {
+      return "\(base)\(suffix).stringsdict"
+    }
     return "\(base)\(suffix).\(rawValue)"
   }
 }
@@ -96,6 +102,7 @@ enum AppTranslationExportError: LocalizedError, Equatable {
   case invalidPlaceholder(keyPath: String, reason: LocalizationFormatPlaceholderError)
   case unsupportedPluralMessage(keyPath: String)
   case invalidPluralMessage(keyPath: String, reason: LocalizationPluralMessageError)
+  case noPluralEntriesForStringsDict
 
   var errorDescription: String? {
     switch self {
@@ -106,9 +113,11 @@ enum AppTranslationExportError: LocalizedError, Equatable {
     case .invalidPlaceholder(let keyPath, let reason):
       return "Translation at \(keyPath): \(reason.errorDescription ?? "Invalid format placeholder.")"
     case .unsupportedPluralMessage(let keyPath):
-      return "Translation at \(keyPath) is a plural message. Plural export is not available yet — see docs/FLUTTER_EXTENSIONS_AND_PLURALS.md."
+      return "Translation at \(keyPath) is a plural message and can't be exported in this format. Use ARB (Flutter), XML (Android), or .stringsdict (iOS)."
     case .invalidPluralMessage(let keyPath, let reason):
       return "Translation at \(keyPath): \(reason.errorDescription ?? "Invalid plural message.")"
+    case .noPluralEntriesForStringsDict:
+      return "No plural translations to export. Add plural messages or export .strings for plain keys."
     }
   }
 }
@@ -148,9 +157,16 @@ class ExportAppTranslationsUsecase {
         return try Self.renderJSON(entries: entries)
       case .strings:
         return try Self.renderAppleStrings(entries: entries)
+      case .stringsdict:
+        return try Self.renderAppleStringsDict(entries: entries)
       case .arb:
         return try Self.renderARB(entries: entries, locale: lang)
     }
+  }
+
+  private enum ResolvedExportValue {
+    case plain(String)
+    case plural(LocalizationPluralMessage)
   }
 
   func preview(
@@ -226,7 +242,7 @@ class ExportAppTranslationsUsecase {
     switch format {
     case .xml, .arb:
       return AppTranslationPathing.androidResourceName(from: path)
-    case .strings:
+    case .strings, .stringsdict:
       return path.map(escapeAppleStrings).joined(separator: ".")
     case .json:
       return AppTranslationPathing.dotPath(path)
@@ -238,31 +254,59 @@ class ExportAppTranslationsUsecase {
     format: TranslationExportFormat,
     keyPath: [String]
   ) throws -> String {
-    let rendered = try valueForExport(value, format: format, keyPath: keyPath)
-    switch format {
-    case .xml:
-      return escapeAndroidXML(rendered)
-    case .strings:
-      return escapeAppleStrings(rendered)
-    case .json, .arb:
-      return rendered
+    switch try resolveStoredValue(value, keyPath: keyPath) {
+    case .plain(let text):
+      let rendered = try renderPlain(text, format: format, keyPath: keyPath)
+      switch format {
+      case .xml:
+        return escapeAndroidXML(rendered)
+      case .strings:
+        return escapeAppleStrings(rendered)
+      case .json, .arb:
+        return rendered
+      case .stringsdict:
+        throw AppTranslationExportError.unsupportedPluralMessage(
+          keyPath: AppTranslationPathing.displayPath(keyPath)
+        )
+      }
+    case .plural(let message):
+      switch format {
+      case .arb:
+        return LocalizationPluralExport.icuMessage(message)
+      case .xml:
+        let name = AppTranslationPathing.androidResourceName(from: keyPath)
+        return try androidPluralsPreview(name: name, message: message, keyPath: keyPath)
+      case .stringsdict:
+        let key = keyPath.map(escapeAppleStrings).joined(separator: ".")
+        return try stringsDictPreview(key: key, message: message, keyPath: keyPath)
+      case .json, .strings:
+        throw AppTranslationExportError.unsupportedPluralMessage(
+          keyPath: AppTranslationPathing.displayPath(keyPath)
+        )
+      }
     }
   }
 
-  private static func valueForExport(
+  private static func resolveStoredValue(
+    _ value: String,
+    keyPath: [String]
+  ) throws -> ResolvedExportValue {
+    let displayPath = AppTranslationPathing.displayPath(keyPath)
+    switch LocalizationPluralMessage.parseStoredValue(value) {
+    case .success(.plain(let text)):
+      return .plain(text)
+    case .success(.plural(let message)):
+      return .plural(message)
+    case .failure(let reason):
+      throw AppTranslationExportError.invalidPluralMessage(keyPath: displayPath, reason: reason)
+    }
+  }
+
+  private static func renderPlain(
     _ value: String,
     format: TranslationExportFormat,
     keyPath: [String]
   ) throws -> String {
-    let displayPath = AppTranslationPathing.displayPath(keyPath)
-    switch LocalizationPluralMessage.parseStoredValue(value) {
-    case .success(.plural):
-      throw AppTranslationExportError.unsupportedPluralMessage(keyPath: displayPath)
-    case .success(.plain):
-      break
-    case .failure(let reason):
-      throw AppTranslationExportError.invalidPluralMessage(keyPath: displayPath, reason: reason)
-    }
     switch LocalizationFormatPlaceholder.render(value, for: format) {
     case .success(let rendered):
       return rendered
@@ -278,8 +322,13 @@ class ExportAppTranslationsUsecase {
     var lines = ["<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<resources>"]
     for entry in entries {
       let name = AppTranslationPathing.androidResourceName(from: entry.path)
-      let value = try escapeAndroidXML(valueForExport(entry.value, format: .xml, keyPath: entry.path))
-      lines.append("    <string name=\"\(name)\">\(value)</string>")
+      switch try resolveStoredValue(entry.value, keyPath: entry.path) {
+      case .plain(let text):
+        let value = try escapeAndroidXML(renderPlain(text, format: .xml, keyPath: entry.path))
+        lines.append("    <string name=\"\(name)\">\(value)</string>")
+      case .plural(let message):
+        lines.append(try androidPluralsXML(name: name, message: message, keyPath: entry.path))
+      }
     }
     lines.append("</resources>")
     return lines.joined(separator: "\n")
@@ -292,7 +341,7 @@ class ExportAppTranslationsUsecase {
       switch format {
       case .xml, .arb:
         renderedPath = AppTranslationPathing.androidResourceName(from: entry.path)
-      case .strings:
+      case .strings, .stringsdict:
         renderedPath = entry.path.map(escapeAppleStrings).joined(separator: ".")
       case .json:
         renderedPath = entry.path.joined(separator: "\u{1F}")
@@ -307,7 +356,12 @@ class ExportAppTranslationsUsecase {
   private static func renderJSON(entries: [(path: [String], value: String)]) throws -> String {
     var root: [String: Any] = [:]
     for entry in entries {
-      let value = try valueForExport(entry.value, format: .json, keyPath: entry.path)
+      guard case .plain(let text) = try resolveStoredValue(entry.value, keyPath: entry.path) else {
+        throw AppTranslationExportError.unsupportedPluralMessage(
+          keyPath: AppTranslationPathing.displayPath(entry.path)
+        )
+      }
+      let value = try renderPlain(text, format: .json, keyPath: entry.path)
       insert(value, at: entry.path, into: &root)
     }
     let data: Data
@@ -366,8 +420,13 @@ class ExportAppTranslationsUsecase {
     var root: [String: Any] = ["@@locale": locale]
     for entry in entries {
       let name = AppTranslationPathing.androidResourceName(from: entry.path)
-      let value = try valueForExport(entry.value, format: .arb, keyPath: entry.path)
-      root[name] = value
+      switch try resolveStoredValue(entry.value, keyPath: entry.path) {
+      case .plain(let text):
+        root[name] = try renderPlain(text, format: .arb, keyPath: entry.path)
+      case .plural(let message):
+        root[name] = LocalizationPluralExport.icuMessage(message)
+        root["@\(name)"] = LocalizationPluralExport.arbMetadata(message)
+      }
     }
     let data: Data
     do {
@@ -387,11 +446,87 @@ class ExportAppTranslationsUsecase {
   private static func renderAppleStrings(entries: [(path: [String], value: String)]) throws -> String {
     var lines: [String] = []
     for entry in entries {
+      guard case .plain(let text) = try resolveStoredValue(entry.value, keyPath: entry.path) else {
+        throw AppTranslationExportError.unsupportedPluralMessage(
+          keyPath: AppTranslationPathing.displayPath(entry.path)
+        )
+      }
       let key = entry.path.map(escapeAppleStrings).joined(separator: ".")
-      let value = try escapeAppleStrings(valueForExport(entry.value, format: .strings, keyPath: entry.path))
+      let value = try escapeAppleStrings(renderPlain(text, format: .strings, keyPath: entry.path))
       lines.append("\"\(key)\" = \"\(value)\";")
     }
     return lines.joined(separator: "\n")
+  }
+
+  private static func renderAppleStringsDict(entries: [(path: [String], value: String)]) throws -> String {
+    var root: [String: Any] = [:]
+    for entry in entries {
+      guard case .plural(let message) = try resolveStoredValue(entry.value, keyPath: entry.path) else {
+        continue
+      }
+      let key = entry.path.map(escapeAppleStrings).joined(separator: ".")
+      root[key] = try LocalizationPluralExport.appleStringsDictEntry(
+        key: key,
+        message: message,
+        keyPath: entry.path
+      )
+    }
+    guard !root.isEmpty else {
+      throw AppTranslationExportError.noPluralEntriesForStringsDict
+    }
+    let data = try PropertyListSerialization.data(
+      fromPropertyList: root,
+      format: .xml,
+      options: 0
+    )
+    guard let xml = String(data: data, encoding: .utf8) else {
+      throw AppTranslationExportError.invalidJSON
+    }
+    return xml
+  }
+
+  private static func androidPluralsXML(
+    name: String,
+    message: LocalizationPluralMessage,
+    keyPath: [String]
+  ) throws -> String {
+    var lines = ["    <plurals name=\"\(name)\">"]
+    for item in try LocalizationPluralExport.androidQuantityItems(
+      message,
+      format: .xml,
+      keyPath: keyPath
+    ) {
+      let value = escapeAndroidXML(item.value)
+      lines.append("        <item quantity=\"\(item.quantity)\">\(value)</item>")
+    }
+    lines.append("    </plurals>")
+    return lines.joined(separator: "\n")
+  }
+
+  private static func androidPluralsPreview(
+    name: String,
+    message: LocalizationPluralMessage,
+    keyPath: [String]
+  ) throws -> String {
+    try androidPluralsXML(name: name, message: message, keyPath: keyPath)
+  }
+
+  private static func stringsDictPreview(
+    key: String,
+    message: LocalizationPluralMessage,
+    keyPath: [String]
+  ) throws -> String {
+    let entry = try LocalizationPluralExport.appleStringsDictEntry(
+      key: key,
+      message: message,
+      keyPath: keyPath
+    )
+    let data = try PropertyListSerialization.data(
+      fromPropertyList: [key: entry],
+      format: .xml,
+      options: 0
+    )
+    return String(data: data, encoding: .utf8) ?? ""
   }
 
   private static func escapeAppleStrings(_ value: String) -> String {

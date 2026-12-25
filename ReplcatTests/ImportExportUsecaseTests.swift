@@ -22,7 +22,7 @@ final class ImportExportUsecaseTests: XCTestCase {
 
   func testAvailableFormatsAndSuggestedFileNamesArePlatformAware() {
     XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.ANDROID.id), [.xml, .json])
-    XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.IOS.id), [.strings, .json])
+    XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.IOS.id), [.strings, .stringsdict, .json])
     XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.REACT.id), [.json])
     XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.FLUTTER.id), [.arb])
     XCTAssertEqual(TranslationExportFormat.json.suggestedFileName(platformId: SupportedPlatforms.REACT.id, lang: "fr", isDefaultLang: false), "fr.json")
@@ -96,9 +96,11 @@ final class ImportExportUsecaseTests: XCTestCase {
     XCTAssertFalse(json.contains("Title"))
   }
 
-  func testExportRejectsStoredPluralUntilExporterExists() async throws {
+  func testExportPluralToARBAndroidAndStringsDict() async throws {
     let workspace = UUID()
-    let app = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)
+    let flutter = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)
+    let android = try await repoApp(name: "Android", workspaceId: workspace, platform: SupportedPlatforms.ANDROID.id)
+    let ios = try await repoApp(name: "iOS", workspaceId: workspace, platform: SupportedPlatforms.IOS.id)
     let root = try await repo.addDefGroup(workspaceId: workspace)
     let key = try await repo.addTranslation(key: "items", groupId: root.id, workspaceId: workspace, excludedApps: [])
     let plural = try LocalizationPluralMessage(
@@ -107,18 +109,20 @@ final class ImportExportUsecaseTests: XCTestCase {
       forms: [.one: "%1$d item", .other: "%1$d items"]
     ).encodeToStorageJSON()
     _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: plural, translatedBy: "test", appId: nil)
+    let export = ExportAppTranslationsUsecase(repo: repo)
 
-    do {
-      _ = try await ExportAppTranslationsUsecase(repo: repo).export(
-        workspaceId: workspace,
-        appId: app.id,
-        lang: "en",
-        format: .arb
-      )
-      XCTFail("Expected plural export to fail")
-    } catch let error as AppTranslationExportError {
-      XCTAssertEqual(error, .unsupportedPluralMessage(keyPath: "items"))
-    }
+    let arb = try await export.export(workspaceId: workspace, appId: flutter.id, lang: "en", format: .arb)
+    XCTAssertTrue(arb.contains("{count, plural,"))
+    XCTAssertTrue(arb.contains("one{"))
+    XCTAssertTrue(arb.contains("\"@items\""))
+
+    let xml = try await export.export(workspaceId: workspace, appId: android.id, lang: "en", format: .xml)
+    XCTAssertTrue(xml.contains("<plurals name=\"items\">"))
+    XCTAssertTrue(xml.contains("quantity=\"one\""))
+
+    let stringsdict = try await export.export(workspaceId: workspace, appId: ios.id, lang: "en", format: .stringsdict)
+    XCTAssertTrue(stringsdict.contains("NSStringFormatSpecTypePlural"))
+    XCTAssertTrue(stringsdict.contains("<key>items</key>"))
   }
 
   func testExportFailsWithKeyPathForMalformedPlaceholder() async throws {

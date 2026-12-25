@@ -131,6 +131,8 @@ class ImportAppTranslationsUsecase {
       return .androidXML
     case .json, .arb:
       return .replcatCanonical
+    case .stringsdict:
+      return .replcatCanonical
     }
   }
 
@@ -252,6 +254,8 @@ class ImportAppTranslationsUsecase {
       return try Self.parseAndroidXML(content)
     case .arb:
       return try Self.parseARB(content)
+    case .stringsdict:
+      throw AppTranslationImportError.invalidFile(".stringsdict import isn't supported yet.")
     }
   }
 
@@ -435,7 +439,7 @@ private struct PathIndex {
     switch format {
     case .xml, .arb:
       return byAndroidName[AppTranslationPathing.androidResourceName(from: path)]
-    case .json, .strings:
+    case .json, .strings, .stringsdict:
       return bySegments[path]
     }
   }

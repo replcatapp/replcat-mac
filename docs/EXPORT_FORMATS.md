@@ -92,6 +92,14 @@ Import **canonicalizes** placeholders after unescape (`canonicalizeImported`) so
   - newline → `\n`
 - **Placeholders:** passed through unchanged (e.g. `%1$@`, `%@`, `%d`, `%%`).
 - **Import:** line regex; `unescapeAppleStrings` for `\n`, `\t`, `\"`, `\\`.
+- **Plurals:** use **`.stringsdict`** export (separate file). Plain `.strings` export rejects stored plural JSON.
+
+### Apple `.stringsdict`
+
+- **When:** iOS apps with plural messages stored as canonical JSON in the workspace.
+- **Shape:** XML plist from `PropertyListSerialization`; one top-level key per dot-path (same as `.strings`).
+- **Plain strings:** omitted — export `.strings` for those keys separately.
+- **Import:** not supported yet.
 
 ### JSON
 
