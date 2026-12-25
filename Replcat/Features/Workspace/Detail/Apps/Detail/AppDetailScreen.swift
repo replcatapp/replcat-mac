@@ -233,6 +233,8 @@ struct AppDetailScreen: View {
             .foregroundColor(AppColors.danger)
         }
 
+        AppExportGuidanceView(platformId: app.appPlatformId, format: selectedFormat)
+
         AppExportPreviewSection(
           rows: previewRows,
           format: selectedFormat,

@@ -96,6 +96,136 @@ final class ImportExportUsecaseTests: XCTestCase {
     XCTAssertFalse(json.contains("Title"))
   }
 
+  func testExportPluralIncludesAllCategoriesInAndroidXML() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(name: "Android", workspaceId: workspace, platform: SupportedPlatforms.ANDROID.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "inbox", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let plural = try LocalizationPluralMessage(
+      argument: "count",
+      kind: .cardinal,
+      forms: [
+        .zero: "Empty",
+        .one: "%1$d message",
+        .few: "%1$d messages",
+        .many: "%1$d messages",
+        .other: "%1$d messages"
+      ]
+    ).encodeToStorageJSON()
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: plural, translatedBy: "test", appId: nil)
+
+    let xml = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: app.id,
+      lang: "en",
+      format: .xml
+    )
+    XCTAssertTrue(xml.contains("quantity=\"zero\""))
+    XCTAssertTrue(xml.contains("quantity=\"few\""))
+    XCTAssertTrue(xml.contains(">Empty<"))
+  }
+
+  func testExportOrdinalPluralUsesSelectOrdinalInARB() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "place", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let plural = try LocalizationPluralMessage(
+      argument: "n",
+      kind: .ordinal,
+      forms: [.one: "%1$dst", .other: "%1$dth"]
+    ).encodeToStorageJSON()
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: plural, translatedBy: "test", appId: nil)
+
+    let arb = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: app.id,
+      lang: "en",
+      format: .arb
+    )
+    XCTAssertTrue(arb.contains("selectordinal"))
+  }
+
+  func testExportRespectsExcludedAppsForExtensionStyleTarget() async throws {
+    let workspace = UUID()
+    let main = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)
+    let push = try await repoApp(name: "Android push", workspaceId: workspace, platform: SupportedPlatforms.ANDROID.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let notifGroup = try await repo.addGroup(workspaceId: workspace, name: "notifications", parentId: root.id)
+    let shared = try await repo.addTranslation(key: "title", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let pushOnly = try await repo.addTranslation(
+      key: "new_message",
+      groupId: notifGroup.id,
+      workspaceId: workspace,
+      excludedApps: [main.id]
+    )
+    _ = try await repo.upsertValue(keyId: shared.id, lang: "en", value: "App", translatedBy: "test", appId: nil)
+    _ = try await repo.upsertValue(keyId: pushOnly.id, lang: "en", value: "New message", translatedBy: "test", appId: nil)
+
+    let flutterARB = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: main.id,
+      lang: "en",
+      format: .arb
+    )
+    XCTAssertTrue(flutterARB.contains("\"title\""))
+    XCTAssertFalse(flutterARB.contains("notifications_new_message"))
+
+    let pushXML = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: push.id,
+      lang: "en",
+      format: .xml
+    )
+    XCTAssertTrue(pushXML.contains("notifications_new_message"))
+    XCTAssertTrue(pushXML.contains("name=\"title\""))
+  }
+
+  func testStringsExportRejectsPluralValue() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(name: "iOS", workspaceId: workspace, platform: SupportedPlatforms.IOS.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "items", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let plural = try LocalizationPluralMessage(
+      argument: "count",
+      kind: .cardinal,
+      forms: [.other: "%1$d items"]
+    ).encodeToStorageJSON()
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: plural, translatedBy: "test", appId: nil)
+
+    do {
+      _ = try await ExportAppTranslationsUsecase(repo: repo).export(
+        workspaceId: workspace,
+        appId: app.id,
+        lang: "en",
+        format: .strings
+      )
+      XCTFail("Expected .strings export to reject plural storage")
+    } catch let error as AppTranslationExportError {
+      XCTAssertEqual(error, .unsupportedPluralMessage(keyPath: "items"))
+    }
+  }
+
+  func testStringsDictExportFailsWhenNoPlurals() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(name: "iOS", workspaceId: workspace, platform: SupportedPlatforms.IOS.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "title", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: "Hi", translatedBy: "test", appId: nil)
+
+    do {
+      _ = try await ExportAppTranslationsUsecase(repo: repo).export(
+        workspaceId: workspace,
+        appId: app.id,
+        lang: "en",
+        format: .stringsdict
+      )
+      XCTFail("Expected empty stringsdict export to fail")
+    } catch let error as AppTranslationExportError {
+      XCTAssertEqual(error, .noPluralEntriesForStringsDict)
+    }
+  }
+
   func testExportPluralToARBAndroidAndStringsDict() async throws {
     let workspace = UUID()
     let flutter = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)

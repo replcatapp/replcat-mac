@@ -144,5 +144,5 @@ Plural rules follow **platform locale data**, not 1:1 category names across Andr
 - [x] Decide extension association (multiple Replcat apps + inclusion/overrides)
 - [x] Define canonical plural model (`LocalizationPluralMessage`)
 - [x] Map plurals to Android / iOS / ARB export
-- [ ] Exporter tests for plurals and extension-targeted strings
-- [ ] User-facing setup guide in app UI (export path hints)
+- [x] Exporter tests for plurals and extension-targeted strings
+- [x] User-facing setup guide in app UI (`AppExportGuidanceView` on app detail)
