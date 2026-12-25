@@ -113,7 +113,7 @@ Implementation: `LocalizationFormatPlaceholder.swift` (`canonicalize`, `parse`).
 | **Not converted** | `{name}`, `{{var}}`, HTML, width/precision (`%.2f`), unsupported letters (`%x`, `%c`, …). |
 | **Literal `%`** | `%%` is one literal percent. A `%` not followed by a recognized specifier (and not a second `%`) stays in the text—e.g. `50% off` without a trailing argument letter. |
 | **Trailing `%`** | `incompleteSpecifier` (no silent fix). |
-| **Migration** | No Core Data rewrite: call `canonicalize` when importing or before save/export (tasks 3+). `LocalizationFormatPlaceholderSourceHint` reserved for stricter Apple/Android import paths. |
+| **Migration** | No Core Data rewrite. Export normalizes at render time; import still stores file text as parsed (`canonicalize` on import is optional follow-up). |
 
 Export calls `LocalizationFormatPlaceholder.render` in `ExportAppTranslationsUsecase.valueForExport` **before** markup escape:
 
@@ -123,7 +123,26 @@ Export calls `LocalizationFormatPlaceholder.render` in `ExportAppTranslationsUse
 | Apple `.strings` | `%1$@`, `%@` |
 | JSON | canonical `s` / `d` / `f` (no `@` conversion) |
 
-Malformed placeholders surface as `AppTranslationExportError.invalidPlaceholder`.
+Malformed placeholders fail export as `AppTranslationExportError.invalidPlaceholder(keyPath:reason:)`, including the translation path (e.g. `settings › title`).
+
+### Malformed / unsupported (export policy)
+
+| Input | Result |
+| ----- | ------ |
+| Trailing `%` (`"50%"` at end) | `incompleteSpecifier` |
+| Unsupported positional (`%1$x`) | `unsupportedSpecifier` |
+| `50% off` mid-string | Literal `%`; export succeeds |
+| `%%` | Literal percent in output |
+
+---
+
+## Authoring, overrides, and AI (#42)
+
+**Default translation (all apps):** Use canonical printf placeholders—`%1$s` for the first string argument, `%2$d` for the second integer, `%%` for a literal percent. Curly/React-style `{{name}}` is fine in JSON-oriented copy and is not rewritten.
+
+**Per-app overrides:** Still a full replacement string for that app and language. Overrides go through the same export `render` step as the shared default, so prefer canonical placeholders there too. Use overrides when the **sentence** differs by app, not to patch `%s` vs `%@`.
+
+**AI translate:** `TranslationAIPromptBuilder` asks models to output canonical `%1$s` / `%1$d` / `%%` and to leave `{tokens}` and markup alone.
 
 ---
 
@@ -136,8 +155,8 @@ Malformed placeholders surface as `AppTranslationExportError.invalidPlaceholder`
 | Positional order | Preserved literally; no reordering. |
 | Literal percent | `%%` preserved if present in storage. |
 | Non-printf templates (`{name}`, `{{x}}`) | Preserved; no special handling. |
-| Per-app override | Full string replacement; same passthrough + escape as default. |
-| AI translate | `TranslationAIPromptBuilder` instructs the model to preserve placeholders exactly (`%@`, `%d`, `{name}`, etc.). |
+| Per-app override | Full string replacement; same `render` + escape as default. |
+| AI translate | Prompt targets canonical `%1$s`, `%1$d`, `%%`; preserves `{name}` / HTML. |
 
 Import still stores file text as parsed (canonicalize on import is a follow-up).
 
@@ -150,7 +169,7 @@ Before rendering, `validate` may throw `AppTranslationExportError`:
 - **Duplicate output identity** for the same format (path collision after flattening / dot paths / JSON segment join).
 - **`invalidJSON`** only if `JSONSerialization` fails after tree build (not placeholder-related).
 
-Malformed or unsupported placeholders fail export via `invalidPlaceholder`.
+Malformed or unsupported placeholders fail export via `invalidPlaceholder(keyPath:reason:)`.
 
 ---
 

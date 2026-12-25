@@ -29,7 +29,7 @@ struct PerAppOverridesSection: View {
           .font(.subheadline.weight(.semibold))
           .foregroundColor(.secondary)
 
-        Text("Falls back to the values above unless overridden - useful when a formatted string needs different placeholder syntax per platform.")
+        Text("Falls back to the values above unless overridden—useful when an app needs different wording. For shared keys, use canonical placeholders (%1$s, %1$d, %%) in the main translation; export maps them to each platform automatically.")
           .font(.caption2)
           .foregroundColor(.secondary.opacity(0.8))
 

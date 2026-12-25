@@ -44,6 +44,71 @@ final class ImportExportUsecaseTests: XCTestCase {
     XCTAssertFalse(json.contains("Title"))
   }
 
+  func testExportFailsWithKeyPathForMalformedPlaceholder() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(
+      name: "Android",
+      workspaceId: workspace,
+      platform: SupportedPlatforms.ANDROID.id
+    )
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "broken", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: "Discount 50%", translatedBy: "test", appId: nil)
+
+    do {
+      _ = try await ExportAppTranslationsUsecase(repo: repo).export(
+        workspaceId: workspace,
+        appId: app.id,
+        lang: "en",
+        format: .xml
+      )
+      XCTFail("Expected placeholder validation error")
+    } catch let error as AppTranslationExportError {
+      XCTAssertEqual(
+        error,
+        .invalidPlaceholder(keyPath: "broken", reason: .incompleteSpecifier)
+      )
+    }
+  }
+
+  func testExportPlaceholderMatrixThroughXML() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(
+      name: "Android",
+      workspaceId: workspace,
+      platform: SupportedPlatforms.ANDROID.id
+    )
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let plain = try await repo.addTranslation(key: "plain", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let multi = try await repo.addTranslation(key: "multi", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let percent = try await repo.addTranslation(key: "percent", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    _ = try await repo.upsertValue(keyId: plain.id, lang: "en", value: "Hello", translatedBy: "test", appId: nil)
+    _ = try await repo.upsertValue(
+      keyId: multi.id,
+      lang: "en",
+      value: "%1$d %3$s %2$s",
+      translatedBy: "test",
+      appId: nil
+    )
+    _ = try await repo.upsertValue(
+      keyId: percent.id,
+      lang: "en",
+      value: "100%% off",
+      translatedBy: "test",
+      appId: nil
+    )
+
+    let xml = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: app.id,
+      lang: "en",
+      format: .xml
+    )
+    XCTAssertTrue(xml.contains(">Hello</string>"))
+    XCTAssertTrue(xml.contains("%1$d %3$s %2$s"))
+    XCTAssertTrue(xml.contains("100%% off"))
+  }
+
   func testExportMapsSharedPlaceholdersPerPlatform() async throws {
     let workspace = UUID()
     let android = try await repoApp(

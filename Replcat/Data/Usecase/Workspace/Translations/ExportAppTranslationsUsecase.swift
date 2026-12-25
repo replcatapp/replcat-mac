@@ -67,7 +67,7 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
 enum AppTranslationExportError: LocalizedError, Equatable {
   case conflictingPath(String)
   case invalidJSON
-  case invalidPlaceholder(LocalizationFormatPlaceholderError)
+  case invalidPlaceholder(keyPath: String, reason: LocalizationFormatPlaceholderError)
 
   var errorDescription: String? {
     switch self {
@@ -75,8 +75,8 @@ enum AppTranslationExportError: LocalizedError, Equatable {
       return "Translation export contains conflicting keys at \(path). Rename one key or group before exporting."
     case .invalidJSON:
       return "Couldn't build JSON for this export."
-    case .invalidPlaceholder(let error):
-      return error.errorDescription
+    case .invalidPlaceholder(let keyPath, let reason):
+      return "Translation at \(keyPath): \(reason.errorDescription ?? "Invalid format placeholder.")"
     }
   }
 }
@@ -148,13 +148,17 @@ class ExportAppTranslationsUsecase {
 
   private static func valueForExport(
     _ value: String,
-    format: TranslationExportFormat
+    format: TranslationExportFormat,
+    keyPath: [String]
   ) throws -> String {
     switch LocalizationFormatPlaceholder.render(value, for: format) {
     case .success(let rendered):
       return rendered
     case .failure(let error):
-      throw AppTranslationExportError.invalidPlaceholder(error)
+      throw AppTranslationExportError.invalidPlaceholder(
+        keyPath: AppTranslationPathing.displayPath(keyPath),
+        reason: error
+      )
     }
   }
 
@@ -162,7 +166,7 @@ class ExportAppTranslationsUsecase {
     var lines = ["<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<resources>"]
     for entry in entries {
       let name = AppTranslationPathing.androidResourceName(from: entry.path)
-      let value = try escapeAndroidXML(valueForExport(entry.value, format: .xml))
+      let value = try escapeAndroidXML(valueForExport(entry.value, format: .xml, keyPath: entry.path))
       lines.append("    <string name=\"\(name)\">\(value)</string>")
     }
     lines.append("</resources>")
@@ -191,7 +195,7 @@ class ExportAppTranslationsUsecase {
   private static func renderJSON(entries: [(path: [String], value: String)]) throws -> String {
     var root: [String: Any] = [:]
     for entry in entries {
-      let value = try valueForExport(entry.value, format: .json)
+      let value = try valueForExport(entry.value, format: .json, keyPath: entry.path)
       insert(value, at: entry.path, into: &root)
     }
     let data: Data
@@ -247,7 +251,7 @@ class ExportAppTranslationsUsecase {
     var lines: [String] = []
     for entry in entries {
       let key = entry.path.map(escapeAppleStrings).joined(separator: ".")
-      let value = try escapeAppleStrings(valueForExport(entry.value, format: .strings))
+      let value = try escapeAppleStrings(valueForExport(entry.value, format: .strings, keyPath: entry.path))
       lines.append("\"\(key)\" = \"\(value)\";")
     }
     return lines.joined(separator: "\n")

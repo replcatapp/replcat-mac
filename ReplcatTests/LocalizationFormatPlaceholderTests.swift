@@ -70,6 +70,15 @@ final class LocalizationFormatPlaceholderTests: XCTestCase {
     }
   }
 
+  func testMultiplePlaceholdersAndLiteralsInOneString() throws {
+    XCTAssertEqual(try canonical("%1$d %3$s %2$s"), "%1$d %3$s %2$s")
+    XCTAssertEqual(try canonical("100%% off"), "100%% off")
+    XCTAssertEqual(
+      try LocalizationFormatPlaceholder.render("%1$d %3$s %2$s", for: .strings).get(),
+      "%1$d %3$@ %2$@"
+    )
+  }
+
   func testUnsupportedPositionalSpecifierThrows() {
     XCTAssertThrowsError(try canonical("%1$x")) { error in
       guard case .unsupportedSpecifier(let token) = error as? LocalizationFormatPlaceholderError else {
