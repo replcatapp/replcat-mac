@@ -161,14 +161,17 @@ struct AppTranslationImportPlan: Equatable {
   }
 }
 
-enum AppTranslationImportError: LocalizedError {
+enum AppTranslationImportError: LocalizedError, Equatable {
   case invalidFile(String)
   case emptyFile
+  case invalidPlaceholder(keyPath: String, reason: LocalizationFormatPlaceholderError)
 
   var errorDescription: String? {
     switch self {
     case .invalidFile(let detail): return detail
     case .emptyFile: return "The file doesn't contain any translations."
+    case .invalidPlaceholder(let keyPath, let reason):
+      return "Translation at \(keyPath): \(reason.errorDescription ?? "Invalid format placeholder.")"
     }
   }
 }

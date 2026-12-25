@@ -67,6 +67,7 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
 enum AppTranslationExportError: LocalizedError, Equatable {
   case conflictingPath(String)
   case invalidJSON
+  case invalidPlaceholder(keyPath: String, reason: LocalizationFormatPlaceholderError)
 
   var errorDescription: String? {
     switch self {
@@ -74,6 +75,8 @@ enum AppTranslationExportError: LocalizedError, Equatable {
       return "Translation export contains conflicting keys at \(path). Rename one key or group before exporting."
     case .invalidJSON:
       return "Couldn't build JSON for this export."
+    case .invalidPlaceholder(let keyPath, let reason):
+      return "Translation at \(keyPath): \(reason.errorDescription ?? "Invalid format placeholder.")"
     }
   }
 }
@@ -84,6 +87,8 @@ enum AppTranslationExportError: LocalizedError, Equatable {
 /// sitting directly at the workspace root exports under its own name, one
 /// nested a group or more deep carries its ancestor group names with it
 /// (flattened with underscores for XML, as real nested objects for JSON).
+///
+/// Escaping and placeholder rules are documented in `docs/EXPORT_FORMATS.md`.
 class ExportAppTranslationsUsecase {
   private let repo: WSTranslationRepo
 
@@ -133,19 +138,35 @@ class ExportAppTranslationsUsecase {
 
     switch format {
       case .xml:
-        return Self.renderXML(entries: entries)
+        return try Self.renderXML(entries: entries)
       case .json:
         return try Self.renderJSON(entries: entries)
       case .strings:
-        return Self.renderAppleStrings(entries: entries)
+        return try Self.renderAppleStrings(entries: entries)
     }
   }
 
-  private static func renderXML(entries: [(path: [String], value: String)]) -> String {
+  private static func valueForExport(
+    _ value: String,
+    format: TranslationExportFormat,
+    keyPath: [String]
+  ) throws -> String {
+    switch LocalizationFormatPlaceholder.render(value, for: format) {
+    case .success(let rendered):
+      return rendered
+    case .failure(let error):
+      throw AppTranslationExportError.invalidPlaceholder(
+        keyPath: AppTranslationPathing.displayPath(keyPath),
+        reason: error
+      )
+    }
+  }
+
+  private static func renderXML(entries: [(path: [String], value: String)]) throws -> String {
     var lines = ["<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<resources>"]
     for entry in entries {
       let name = AppTranslationPathing.androidResourceName(from: entry.path)
-      let value = escapeAndroidXML(entry.value)
+      let value = try escapeAndroidXML(valueForExport(entry.value, format: .xml, keyPath: entry.path))
       lines.append("    <string name=\"\(name)\">\(value)</string>")
     }
     lines.append("</resources>")
@@ -174,7 +195,8 @@ class ExportAppTranslationsUsecase {
   private static func renderJSON(entries: [(path: [String], value: String)]) throws -> String {
     var root: [String: Any] = [:]
     for entry in entries {
-      insert(entry.value, at: entry.path, into: &root)
+      let value = try valueForExport(entry.value, format: .json, keyPath: entry.path)
+      insert(value, at: entry.path, into: &root)
     }
     let data: Data
     do {
@@ -225,11 +247,11 @@ class ExportAppTranslationsUsecase {
   /// resource names their keys are just quoted strings - any character is
   /// fine, so the group path is joined with "." (the common flattened-key
   /// convention on iOS) rather than sanitized and underscored.
-  private static func renderAppleStrings(entries: [(path: [String], value: String)]) -> String {
+  private static func renderAppleStrings(entries: [(path: [String], value: String)]) throws -> String {
     var lines: [String] = []
     for entry in entries {
       let key = entry.path.map(escapeAppleStrings).joined(separator: ".")
-      let value = escapeAppleStrings(entry.value)
+      let value = try escapeAppleStrings(valueForExport(entry.value, format: .strings, keyPath: entry.path))
       lines.append("\"\(key)\" = \"\(value)\";")
     }
     return lines.joined(separator: "\n")

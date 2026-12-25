@@ -132,6 +132,8 @@ Sometimes a key shares a path with children—for example a `delete` string at t
 
 XML and `.strings` still reject true name collisions (duplicate flattened output names). JSON allows the pattern above.
 
+For export/import call chains, escaping, canonical placeholders (`%1$s` in workspace → `%1$@` in `.strings` on export), and override/AI guidance, see [docs/EXPORT_FORMATS.md](docs/EXPORT_FORMATS.md).
+
 ---
 
 ## Alternatives {#alternatives}
