@@ -31,10 +31,15 @@ enum ReplcatTerms {
 }
 
 enum ReplcatTermsPreferences {
-  private static let acceptedVersionKey = "replcat.legal.acceptedTermsVersion"
+  static let acceptedVersionUserDefaultsKey = "replcat.legal.acceptedTermsVersion"
+  private static let legacyAcceptedVersionKey = "mimik.legal.acceptedTermsVersion"
+
+  /// Injectable for unit tests so acceptance isn’t wiped from the app’s real preferences.
+  static var userDefaults: UserDefaults = .standard
 
   static var acceptedVersion: String? {
-    UserDefaults.standard.string(forKey: acceptedVersionKey)
+    migrateLegacyAcceptanceIfNeeded()
+    return userDefaults.string(forKey: acceptedVersionUserDefaultsKey)
   }
 
   static var hasAcceptedCurrentTerms: Bool {
@@ -42,6 +47,15 @@ enum ReplcatTermsPreferences {
   }
 
   static func acceptCurrentTerms() {
-    UserDefaults.standard.set(ReplcatTerms.currentVersion, forKey: acceptedVersionKey)
+    userDefaults.set(ReplcatTerms.currentVersion, forKey: acceptedVersionUserDefaultsKey)
+  }
+
+  /// One-time copy from pre–Replcat rename (`Mimik` → `Replcat`).
+  static func migrateLegacyAcceptanceIfNeeded() {
+    guard userDefaults.string(forKey: acceptedVersionUserDefaultsKey) == nil,
+          let legacy = userDefaults.string(forKey: legacyAcceptedVersionKey)
+    else { return }
+    userDefaults.set(legacy, forKey: acceptedVersionUserDefaultsKey)
+    userDefaults.removeObject(forKey: legacyAcceptedVersionKey)
   }
 }

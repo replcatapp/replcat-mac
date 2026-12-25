@@ -51,6 +51,13 @@ struct EditTranslationsScreen: View {
     )
   }
 
+  private func pluralDraftBinding(for code: String) -> Binding<TranslationPluralDraft> {
+    Binding(
+      get: { viewModel.pluralDraft(for: code) },
+      set: { viewModel.setPluralDraft($0, for: code) }
+    )
+  }
+
   private var loading: Bool {
     viewModel.saveResult.loading || viewModel.aiTranslateResult.loading
   }
@@ -107,6 +114,10 @@ struct EditTranslationsScreen: View {
 
             appsSection
 
+            exportPreviewSection
+
+            pluralModeSection
+
             languagesSection
 
             overridesSection
@@ -117,7 +128,7 @@ struct EditTranslationsScreen: View {
       .background(.white)
       .navigationTitle("Edit Translations")
       .onAppear {
-        viewModel.load(workspaceId: workspaceId, keyId: currentKey.id)
+        viewModel.load(workspaceId: workspaceId, key: currentKey)
       }
       .onReceive(viewModel.$saveEvent) { event in
         switch event.data {
@@ -268,6 +279,43 @@ struct EditTranslationsScreen: View {
     }
   }
 
+  @ViewBuilder
+  private var exportPreviewSection: some View {
+    if let langs = viewModel.languages.data {
+      TranslationKeyExportPreviewSection(
+        pathSegments: viewModel.exportPathSegments,
+        languages: langs,
+        defaultLang: viewModel.defaultLang,
+        storedValue: { code in viewModel.storedValueForPreview(lang: code) }
+      )
+      .padding(.horizontal, 16)
+    }
+  }
+
+  private var pluralModeSection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Toggle(isOn: Binding(
+        get: { viewModel.isPluralKey },
+        set: { viewModel.setIsPluralKey($0) }
+      )) {
+        Text("Plural message")
+          .font(.subheadline.weight(.semibold))
+      }
+      .toggleStyle(.switch)
+
+      Text("Counts and plural rules (one/other, etc.). Exports to Flutter ARB, Android plurals, and iOS .stringsdict.")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+
+      if let pluralSaveError = viewModel.pluralSaveError {
+        Text(pluralSaveError)
+          .font(.caption)
+          .foregroundColor(AppColors.danger)
+      }
+    }
+    .padding(.horizontal, 16)
+  }
+
   var languagesSection: some View {
     ViewStateUIBuilder(
       state: viewModel.languages) {
@@ -279,15 +327,28 @@ struct EditTranslationsScreen: View {
           .padding(.horizontal, 16)
       } forData: { langs in
         VStack(alignment: .leading, spacing: 16) {
-          ForEach(langs) { lang in
-            AppTextEditor(
-              label: lang.code == viewModel.defaultLang
-                ? "\(lang.name) (Default)"
-                : lang.name,
-              value: binding(for: lang.code),
-              error: .constant(nil),
-              height: 80
-            )
+          if viewModel.isPluralKey {
+            ForEach(langs) { lang in
+              PluralTranslationEditorView(
+                languageLabel: lang.code == viewModel.defaultLang
+                  ? "\(lang.name) (Default)"
+                  : lang.name,
+                draft: pluralDraftBinding(for: lang.code),
+                sharedArgument: $viewModel.pluralArgument,
+                sharedKind: $viewModel.pluralKind
+              )
+            }
+          } else {
+            ForEach(langs) { lang in
+              AppTextEditor(
+                label: lang.code == viewModel.defaultLang
+                  ? "\(lang.name) (Default)"
+                  : lang.name,
+                value: binding(for: lang.code),
+                error: .constant(nil),
+                height: 80
+              )
+            }
           }
         }
         .padding(.horizontal, 16)
