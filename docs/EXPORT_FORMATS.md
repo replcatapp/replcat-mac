@@ -13,7 +13,7 @@ Reference for how Replcat turns workspace keys into per-app, per-language files.
 | UI | `AppDetailScreen.exportTranslations()` | User picks language + format (Android: XML/JSON; iOS: `.strings`/JSON; React: JSON). Calls use case, then `NSSavePanel` write. |
 | DI | `TranslationContainerDI.exportAppTranslationsUsecase` | `ExportAppTranslationsUsecase(repo: trslnRepo)` |
 | Use case | `ExportAppTranslationsUsecase.export(workspaceId:appId:lang:format:)` | Loads keys/groups/values, builds entries, validates paths, renders file text. |
-| Import (inverse) | `AppTranslationImportSection` → `ImportAppTranslationsUsecase` | Parse file → review UI → `apply` writes values via `TranslationValueUsecase`. |
+| Import (inverse) | `AppTranslationImportSection` → `ImportAppTranslationsUsecase` | Parse → path normalize → placeholder canonicalize → review UI → `apply`. |
 
 ### `ExportAppTranslationsUsecase.export` pipeline
 
@@ -62,7 +62,7 @@ Excluded keys never appear in the export file for that app.
 
 `ImportAppTranslationsUsecase.effectiveValue` uses the same default-then-override rule when building review rows. `apply` writes with `appId: nil` for the workspace default language, otherwise per selected app target.
 
-Import does **not** normalize placeholders when saving; parsed value strings are stored as read from the file (after format-specific unescape).
+Import **canonicalizes** placeholders after unescape (`canonicalizeImported`) so review UI and `apply` persist canonical `%s` / `%d` forms.
 
 ---
 
@@ -113,7 +113,7 @@ Implementation: `LocalizationFormatPlaceholder.swift` (`canonicalize`, `parse`).
 | **Not converted** | `{name}`, `{{var}}`, HTML, width/precision (`%.2f`), unsupported letters (`%x`, `%c`, …). |
 | **Literal `%`** | `%%` is one literal percent. A `%` not followed by a recognized specifier (and not a second `%`) stays in the text—e.g. `50% off` without a trailing argument letter. |
 | **Trailing `%`** | `incompleteSpecifier` (no silent fix). |
-| **Migration** | No Core Data rewrite. Export normalizes at render time; import still stores file text as parsed (`canonicalize` on import is optional follow-up). |
+| **Migration** | No bulk Core Data rewrite. New imports and exports normalize at the format boundary; existing rows keep prior text until edited or re-imported. |
 
 Export calls `LocalizationFormatPlaceholder.render` in `ExportAppTranslationsUsecase.valueForExport` **before** markup escape:
 
@@ -158,7 +158,7 @@ Malformed placeholders fail export as `AppTranslationExportError.invalidPlacehol
 | Per-app override | Full string replacement; same `render` + escape as default. |
 | AI translate | Prompt targets canonical `%1$s`, `%1$d`, `%%`; preserves `{name}` / HTML. |
 
-Import still stores file text as parsed (canonicalize on import is a follow-up).
+**Import** runs `LocalizationFormatPlaceholder.canonicalize` after parse/unescape. Apple `%@` in `.strings` imports is stored as `%s`. Failures use `AppTranslationImportError.invalidPlaceholder(keyPath:reason:)`.
 
 ---
 

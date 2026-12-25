@@ -202,6 +202,57 @@ final class ImportExportUsecaseTests: XCTestCase {
     XCTAssertTrue(xml.contains("<resources>"))
   }
 
+  func testImportCanonicalizesAppleStringsPlaceholders() async throws {
+    let workspace = UUID()
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "orders", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    _ = try await repoApp(name: "iOS", workspaceId: workspace, platform: SupportedPlatforms.IOS.id)
+
+    let importer = ImportAppTranslationsUsecase(
+      repo: repo,
+      valueUsecase: TranslationValueUsecase(repo: repo),
+      listAppsUsecase: ListWorkspaceAppsUsecase(repo: WSAppsRepoImpl(localSource: WSAppsLocalDataSource(context: stack.makeContext())))
+    )
+    let content = #""orders" = "%2$@ ordered %1$d";"#
+    let plan = try await importer.prepare(
+      workspaceId: workspace,
+      lang: "en",
+      defaultLang: "en",
+      format: .strings,
+      content: content
+    )
+    XCTAssertEqual(plan.rows.first?.importedValue, "%2$s ordered %1$d")
+
+    _ = try await importer.apply(plan)
+    let stored = try await repo.fetchValues(forKeyIds: [key.id]).first(where: { $0.lang == "en" })?.value
+    XCTAssertEqual(stored, "%2$s ordered %1$d")
+  }
+
+  func testImportRejectsMalformedPlaceholderWithKeyPath() async throws {
+    let workspace = UUID()
+    _ = try await repo.addDefGroup(workspaceId: workspace)
+    let importer = ImportAppTranslationsUsecase(
+      repo: repo,
+      valueUsecase: TranslationValueUsecase(repo: repo),
+      listAppsUsecase: ListWorkspaceAppsUsecase(repo: WSAppsRepoImpl(localSource: WSAppsLocalDataSource(context: stack.makeContext())))
+    )
+    let content = #""greeting" = "Save 50%";"#
+    do {
+      _ = try await importer.prepare(
+        workspaceId: workspace,
+        lang: "en",
+        format: .strings,
+        content: content
+      )
+      XCTFail("Expected invalid placeholder")
+    } catch let error as AppTranslationImportError {
+      XCTAssertEqual(
+        error,
+        .invalidPlaceholder(keyPath: "greeting", reason: .incompleteSpecifier)
+      )
+    }
+  }
+
   func testImportPreservesValuesInOtherLanguages() async throws {
     let workspace = UUID()
     let root = try await repo.addDefGroup(workspaceId: workspace)

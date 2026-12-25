@@ -30,7 +30,9 @@ class ImportAppTranslationsUsecase {
     content: String
   ) async throws -> AppTranslationImportPlan {
     let rawParsed = try parse(content: content, format: format)
-    let parsed = Self.normalizeImportedPaths(rawParsed, format: format).map { entry in
+    let pathNormalized = Self.normalizeImportedPaths(rawParsed, format: format)
+    let canonicalized = try Self.canonicalizeImported(pathNormalized, format: format)
+    let parsed = canonicalized.map { entry in
       // JSON already expresses groups as nested objects. Only flattened
       // formats need underscore-based hierarchy reconstruction.
       let path = entry.path
@@ -116,6 +118,35 @@ class ImportAppTranslationsUsecase {
       apps: appOptions,
       rows: rows
     )
+  }
+
+  private static func sourceHint(for format: TranslationExportFormat) -> LocalizationFormatPlaceholderSourceHint {
+    switch format {
+    case .strings:
+      return .appleStrings
+    case .xml:
+      return .androidXML
+    case .json:
+      return .replcatCanonical
+    }
+  }
+
+  private static func canonicalizeImported(
+    _ entries: [(path: [String], value: String)],
+    format: TranslationExportFormat
+  ) throws -> [(path: [String], value: String)] {
+    let hint = sourceHint(for: format)
+    return try entries.map { entry in
+      switch LocalizationFormatPlaceholder.canonicalize(entry.value, assuming: hint) {
+      case .success(let value):
+        return (entry.path, value)
+      case .failure(let error):
+        throw AppTranslationImportError.invalidPlaceholder(
+          keyPath: AppTranslationPathing.displayPath(entry.path),
+          reason: error
+        )
+      }
+    }
   }
 
   private static func normalizeImportedPaths(
