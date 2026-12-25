@@ -42,7 +42,7 @@ struct AppTranslationImportSection: View {
             .foregroundStyle(.secondary)
         } else {
           Text(
-            "Pick a JSON, XML, or .strings file. In the review step you'll choose which apps get each translation (all apps are selected by default)."
+            "Pick a JSON, XML, ARB, or .strings file. In the review step you'll choose which apps get each translation (all apps are selected by default)."
           )
           .font(.caption)
           .foregroundStyle(.secondary)
@@ -184,7 +184,7 @@ struct AppTranslationImportSection: View {
   private func allowedContentType(for format: TranslationExportFormat) -> UTType {
     switch format {
     case .xml: return .xml
-    case .json: return .json
+    case .json, .arb: return .json
     case .strings: return UTType(filenameExtension: "strings") ?? .plainText
     }
   }

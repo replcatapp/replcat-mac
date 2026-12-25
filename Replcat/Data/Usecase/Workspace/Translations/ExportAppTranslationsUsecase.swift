@@ -17,6 +17,8 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
   case json
   /// Apple's classic `.strings` table (`"key" = "value";`).
   case strings
+  /// Flutter ARB (`app_en.arb`) for `gen-l10n`.
+  case arb
 
   var id: String { rawValue }
 
@@ -25,6 +27,15 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
       case .xml: return "XML"
       case .json: return "JSON"
       case .strings: return ".strings"
+      case .arb: return "ARB"
+    }
+  }
+
+  /// Flattened `group_key` resource names (Android XML, Flutter ARB).
+  var usesFlatResourceNames: Bool {
+    switch self {
+    case .xml, .arb: return true
+    case .json, .strings: return false
     }
   }
 
@@ -38,6 +49,8 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
         return [.strings, .json]
       case SupportedPlatforms.REACT.id:
         return [.json]
+      case SupportedPlatforms.FLUTTER.id:
+        return [.arb]
       default:
         return [.json]
     }
@@ -53,15 +66,28 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
     if self == .json && platformId == SupportedPlatforms.REACT.id {
       return "\(lang).json"
     }
+    if self == .arb && platformId == SupportedPlatforms.FLUTTER.id {
+      return "app_\(lang).arb"
+    }
     let base: String
     switch self {
       case .xml: base = "strings"
       case .strings: base = "Localizable"
       case .json: base = "translations"
+      case .arb: base = "app"
     }
     let suffix = isDefaultLang ? "" : "-\(lang)"
     return "\(base)\(suffix).\(rawValue)"
   }
+}
+
+/// One row in the per-app export preview (same keys/values as the file would contain).
+struct AppTranslationExportPreviewRow: Identifiable, Equatable {
+  let workspacePath: String
+  let exportedKey: String
+  let exportedValue: String
+
+  var id: String { exportedKey }
 }
 
 enum AppTranslationExportError: LocalizedError, Equatable {
@@ -102,6 +128,58 @@ class ExportAppTranslationsUsecase {
     lang: String,
     format: TranslationExportFormat
   ) async throws -> String {
+    let entries = try await loadEntries(
+      workspaceId: workspaceId,
+      appId: appId,
+      lang: lang,
+      format: format
+    )
+
+    switch format {
+      case .xml:
+        return try Self.renderXML(entries: entries)
+      case .json:
+        return try Self.renderJSON(entries: entries)
+      case .strings:
+        return try Self.renderAppleStrings(entries: entries)
+      case .arb:
+        return try Self.renderARB(entries: entries, locale: lang)
+    }
+  }
+
+  func preview(
+    workspaceId: UUID,
+    appId: UUID,
+    lang: String,
+    format: TranslationExportFormat
+  ) async throws -> [AppTranslationExportPreviewRow] {
+    let entries = try await loadEntries(
+      workspaceId: workspaceId,
+      appId: appId,
+      lang: lang,
+      format: format
+    )
+    return try entries.map { entry in
+      let exportedKey = Self.exportedKey(for: entry.path, format: format)
+      let exportedValue = try Self.exportedValue(
+        entry.value,
+        format: format,
+        keyPath: entry.path
+      )
+      return AppTranslationExportPreviewRow(
+        workspacePath: AppTranslationPathing.displayPath(entry.path),
+        exportedKey: exportedKey,
+        exportedValue: exportedValue
+      )
+    }
+  }
+
+  private func loadEntries(
+    workspaceId: UUID,
+    appId: UUID,
+    lang: String,
+    format: TranslationExportFormat
+  ) async throws -> [(path: [String], value: String)] {
     async let keysTask = repo.fetchKeysByWorkspaceId(workspaceId: workspaceId)
     async let groupsTask = repo.fetchAllGroups(workspaceId: workspaceId)
     let (allKeys, allGroups) = try await (keysTask, groupsTask)
@@ -135,14 +213,33 @@ class ExportAppTranslationsUsecase {
       .sorted { $0.path.joined(separator: "_") < $1.path.joined(separator: "_") }
 
     try Self.validate(entries: entries, format: format)
+    return entries
+  }
 
+  static func exportedKey(for path: [String], format: TranslationExportFormat) -> String {
     switch format {
-      case .xml:
-        return try Self.renderXML(entries: entries)
-      case .json:
-        return try Self.renderJSON(entries: entries)
-      case .strings:
-        return try Self.renderAppleStrings(entries: entries)
+    case .xml, .arb:
+      return AppTranslationPathing.androidResourceName(from: path)
+    case .strings:
+      return path.map(escapeAppleStrings).joined(separator: ".")
+    case .json:
+      return AppTranslationPathing.dotPath(path)
+    }
+  }
+
+  private static func exportedValue(
+    _ value: String,
+    format: TranslationExportFormat,
+    keyPath: [String]
+  ) throws -> String {
+    let rendered = try valueForExport(value, format: format, keyPath: keyPath)
+    switch format {
+    case .xml:
+      return escapeAndroidXML(rendered)
+    case .strings:
+      return escapeAppleStrings(rendered)
+    case .json, .arb:
+      return rendered
     }
   }
 
@@ -178,7 +275,7 @@ class ExportAppTranslationsUsecase {
     for entry in entries {
       let renderedPath: String
       switch format {
-      case .xml:
+      case .xml, .arb:
         renderedPath = AppTranslationPathing.androidResourceName(from: entry.path)
       case .strings:
         renderedPath = entry.path.map(escapeAppleStrings).joined(separator: ".")
@@ -247,6 +344,31 @@ class ExportAppTranslationsUsecase {
   /// resource names their keys are just quoted strings - any character is
   /// fine, so the group path is joined with "." (the common flattened-key
   /// convention on iOS) rather than sanitized and underscored.
+  private static func renderARB(
+    entries: [(path: [String], value: String)],
+    locale: String
+  ) throws -> String {
+    var root: [String: Any] = ["@@locale": locale]
+    for entry in entries {
+      let name = AppTranslationPathing.androidResourceName(from: entry.path)
+      let value = try valueForExport(entry.value, format: .arb, keyPath: entry.path)
+      root[name] = value
+    }
+    let data: Data
+    do {
+      data = try JSONSerialization.data(
+        withJSONObject: root,
+        options: [.prettyPrinted, .sortedKeys]
+      )
+    } catch {
+      throw AppTranslationExportError.invalidJSON
+    }
+    guard let json = String(data: data, encoding: .utf8) else {
+      throw AppTranslationExportError.invalidJSON
+    }
+    return json
+  }
+
   private static func renderAppleStrings(entries: [(path: [String], value: String)]) throws -> String {
     var lines: [String] = []
     for entry in entries {

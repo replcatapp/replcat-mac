@@ -36,7 +36,10 @@ class ImportAppTranslationsUsecase {
       // JSON already expresses groups as nested objects. Only flattened
       // formats need underscore-based hierarchy reconstruction.
       let path = entry.path
-      return (path: path, value: entry.value, originalKey: format == .xml ? entry.path.joined(separator: "_") : nil)
+      let flatKey = format.usesFlatResourceNames
+        ? AppTranslationPathing.androidResourceName(from: path)
+        : nil
+      return (path: path, value: entry.value, originalKey: flatKey)
     }
     guard !parsed.isEmpty else { throw AppTranslationImportError.emptyFile }
 
@@ -126,7 +129,7 @@ class ImportAppTranslationsUsecase {
       return .appleStrings
     case .xml:
       return .androidXML
-    case .json:
+    case .json, .arb:
       return .replcatCanonical
     }
   }
@@ -247,6 +250,8 @@ class ImportAppTranslationsUsecase {
       return try Self.parseAppleStrings(content)
     case .xml:
       return try Self.parseAndroidXML(content)
+    case .arb:
+      return try Self.parseARB(content)
     }
   }
 
@@ -266,6 +271,39 @@ class ImportAppTranslationsUsecase {
       throw AppTranslationImportError.invalidFile("Couldn't read JSON. Check the file format.")
     }
     return flattenJSON(root).sorted { AppTranslationPathing.dotPath($0.path) < AppTranslationPathing.dotPath($1.path) }
+  }
+
+  private static func parseARB(_ content: String) throws -> [(path: [String], value: String)] {
+    guard let data = content.data(using: .utf8) else {
+      throw AppTranslationImportError.invalidFile("Couldn't read ARB. Check the file format.")
+    }
+    let object: [String: Any]
+    do {
+      guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        throw AppTranslationImportError.invalidFile("Couldn't read ARB. Check the file format.")
+      }
+      object = root
+    } catch let error as AppTranslationImportError {
+      throw error
+    } catch {
+      throw AppTranslationImportError.invalidFile("Couldn't read ARB. Check the file format.")
+    }
+
+    var entries: [(path: [String], value: String)] = []
+    for key in object.keys.sorted() where !key.hasPrefix("@") {
+      guard let value = object[key] else { continue }
+      if let string = value as? String {
+        entries.append(([key], string))
+      } else {
+        throw AppTranslationImportError.invalidFile(
+          "Entry \"\(key)\" isn't a plain string. Plural and metadata ARB entries aren't supported yet."
+        )
+      }
+    }
+    if entries.isEmpty {
+      throw AppTranslationImportError.invalidFile("No translation entries found in the ARB file.")
+    }
+    return entries
   }
 
   private static func flattenJSON(
@@ -395,7 +433,7 @@ private struct PathIndex {
 
   func key(forPath path: [String], format: TranslationExportFormat) -> TranslationKeyDTO? {
     switch format {
-    case .xml:
+    case .xml, .arb:
       return byAndroidName[AppTranslationPathing.androidResourceName(from: path)]
     case .json, .strings:
       return bySegments[path]

@@ -25,6 +25,7 @@
 | Android     | `strings.xml` | Flat resource names (`group_key`) |
 | iOS         | `.strings`    | Dot-separated keys |
 | Web / React | JSON          | Nested objects per group; locale files like `en.json` |
+| Flutter     | ARB           | Flat keys (`group_key`), `app_<locale>.arb` for `gen-l10n` |
 
 You work in your **default language**, track progress per key, optionally **translate with local [Ollama](https://ollama.com)** (app-wide, temperature 0), and **sync via Git** when you collaborate. Data stays on your Mac—Core Data plus per-workspace files under `~/Documents/Replcat/Workspaces/`.
 

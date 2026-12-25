@@ -10,7 +10,7 @@ Reference for how Replcat turns workspace keys into per-app, per-language files.
 
 | Step | Location | What happens |
 | ---- | -------- | -------------- |
-| UI | `AppDetailScreen.exportTranslations()` | User picks language + format (Android: XML/JSON; iOS: `.strings`/JSON; React: JSON). Calls use case, then `NSSavePanel` write. |
+| UI | `AppDetailScreen` | User picks language + format; **Export preview** lists each `exportedKey` and value (copyable, matches the file). **Export** calls the use case, then `NSSavePanel` write. |
 | DI | `TranslationContainerDI.exportAppTranslationsUsecase` | `ExportAppTranslationsUsecase(repo: trslnRepo)` |
 | Use case | `ExportAppTranslationsUsecase.export(workspaceId:appId:lang:format:)` | Loads keys/groups/values, builds entries, validates paths, renders file text. |
 | Import (inverse) | `AppTranslationImportSection` → `ImportAppTranslationsUsecase` | Parse → path normalize → placeholder canonicalize → review UI → `apply`. |
@@ -24,12 +24,14 @@ Reference for how Replcat turns workspace keys into per-app, per-language files.
 5. **Drop** keys with no value or an empty string for that language.
 6. **Path** each key: `AppTranslationPathing.fullPath` = ancestor group keys + key name (root’s default group is omitted from the path).
 7. **Validate** uniqueness / JSON nesting rules (`validate(entries:format:)`).
-8. **Render** by format:
+8. **`valueForExport`** — `LocalizationFormatPlaceholder.render` per format, then format-specific escaping.
+9. **Render** by format:
    - `renderXML` → `escapeAndroidXML` on each value
    - `renderAppleStrings` → `escapeAppleStrings` on keys and values
    - `renderJSON` → nested objects; optional `""` leaf when a string and child keys share a path
+   - `renderARB` → JSON with `@@locale` and flat keys (Flutter)
 
-There is **no** step today that interprets or rewrites `printf`-style format placeholders (`%1$s`, `%@`, etc.). Stored text is emitted after markup escaping only.
+`preview(...)` runs the same steps through `loadEntries` and returns per-row `exportedKey` / `exportedValue` for the app detail UI.
 
 ---
 
@@ -97,6 +99,15 @@ Import **canonicalizes** placeholders after unescape (`canonicalizeImported`) so
 - **Collisions:** if a leaf string and nested keys share a path, the parent string is stored under `""` inside the object (`AppTranslationPathing.jsonNodeValueKey`); import flattens `""` back to the parent path.
 - **Escaping:** `JSONSerialization` on UTF-8 strings (standard JSON string escaping only).
 - **Placeholders:** passed through unchanged (often `{{var}}` on web, or printf if authors use it).
+
+### Flutter ARB (`.arb`)
+
+- **When:** Flutter workspace apps export **ARB only** (for `flutter gen-l10n`). Filename: `app_<locale>.arb` (e.g. `app_en.arb`).
+- **Key identity:** flat Dart-style ids — same rules as Android `name` (`androidResourceName`, e.g. `settings_profile_title`).
+- **Structure:** JSON object with required `@@locale` plus one string field per message. Metadata keys (`@…`) are not emitted yet.
+- **Escaping:** standard JSON string escaping via `JSONSerialization`.
+- **Placeholders:** rendered like JSON (`%s`, `%d`, …). ICU `{count, plural, …}` and plural ARB objects are **not** supported yet — see [#43](https://github.com/replcatapp/replcat-mac/issues/43).
+- **Import:** parses ARB JSON; skips `@@locale` and `@` metadata; rejects non-string values (plurals) with a clear error.
 
 ---
 
@@ -184,4 +195,6 @@ Malformed or unsupported placeholders fail export via `invalidPlaceholder(keyPat
 | Values / overrides | `Replcat/Data/Usecase/Workspace/Translations/TranslationValueUsecase.swift`, `TranslationValueDTO.swift` |
 | Override UI | `Replcat/Features/Translations/Key/Detail/EditTranslationsViewModel.swift`, `PerAppOverridesSection.swift` |
 | Format picker | `TranslationExportFormat` in `ExportAppTranslationsUsecase.swift` |
+| Export preview UI | `Replcat/Features/Workspace/Detail/Apps/Detail/AppExportPreviewSection.swift`, `AppDetailScreen.swift` |
+| Platforms | `Replcat/Core/Platforms/SupportedPlatforms.swift` (Android, iOS, React, Flutter) |
 | Tests | `ReplcatTests/LocalizationFormatPlaceholderTests.swift`, `ReplcatTests/AppTranslationExportTests.swift`, `ReplcatTests/ImportExportUsecaseTests.swift` |

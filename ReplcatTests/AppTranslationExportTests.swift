@@ -23,6 +23,26 @@ final class AppTranslationExportTests: XCTestCase {
     XCTAssertNoThrow(try ExportAppTranslationsUsecase.validate(entries: entries, format: .json))
   }
 
+  func testExportedKeyMatchesFormat() {
+    let path = ["settings", "account-name"]
+    XCTAssertEqual(
+      ExportAppTranslationsUsecase.exportedKey(for: path, format: .xml),
+      "settings_account_name"
+    )
+    XCTAssertEqual(
+      ExportAppTranslationsUsecase.exportedKey(for: path, format: .strings),
+      "settings.account-name"
+    )
+    XCTAssertEqual(
+      ExportAppTranslationsUsecase.exportedKey(for: path, format: .json),
+      "settings.account-name"
+    )
+    XCTAssertEqual(
+      ExportAppTranslationsUsecase.exportedKey(for: path, format: .arb),
+      "settings_account_name"
+    )
+  }
+
   func testStringsRejectsDuplicateKey() {
     let entries: [(path: [String], value: String)] = [
       (["account\"name"], "A"),

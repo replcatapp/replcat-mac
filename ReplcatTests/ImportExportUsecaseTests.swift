@@ -24,9 +24,61 @@ final class ImportExportUsecaseTests: XCTestCase {
     XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.ANDROID.id), [.xml, .json])
     XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.IOS.id), [.strings, .json])
     XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.REACT.id), [.json])
+    XCTAssertEqual(TranslationExportFormat.available(for: SupportedPlatforms.FLUTTER.id), [.arb])
     XCTAssertEqual(TranslationExportFormat.json.suggestedFileName(platformId: SupportedPlatforms.REACT.id, lang: "fr", isDefaultLang: false), "fr.json")
+    XCTAssertEqual(TranslationExportFormat.arb.suggestedFileName(platformId: SupportedPlatforms.FLUTTER.id, lang: "en", isDefaultLang: true), "app_en.arb")
     XCTAssertEqual(TranslationExportFormat.strings.suggestedFileName(platformId: SupportedPlatforms.IOS.id, lang: "en", isDefaultLang: true), "Localizable.strings")
     XCTAssertEqual(TranslationExportFormat.xml.suggestedFileName(platformId: SupportedPlatforms.ANDROID.id, lang: "fr", isDefaultLang: false), "strings-fr.xml")
+  }
+
+  func testImportARBMatchesWorkspaceKeys() async throws {
+    let workspace = UUID()
+    _ = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let group = try await repo.addGroup(workspaceId: workspace, name: "profile", parentId: root.id)
+    let key = try await repo.addTranslation(key: "title", groupId: group.id, workspaceId: workspace, excludedApps: [])
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: "Local", translatedBy: "test", appId: nil)
+
+    let arb = """
+    {
+      "@@locale": "en",
+      "profile_title": "Imported"
+    }
+    """
+    let importer = ImportAppTranslationsUsecase(
+      repo: repo,
+      valueUsecase: TranslationValueUsecase(repo: repo),
+      listAppsUsecase: ListWorkspaceAppsUsecase(repo: WSAppsRepoImpl(localSource: WSAppsLocalDataSource(context: stack.makeContext())))
+    )
+    let plan = try await importer.prepare(
+      workspaceId: workspace,
+      lang: "en",
+      defaultLang: "en",
+      format: .arb,
+      content: arb
+    )
+    XCTAssertEqual(plan.rows.count, 1)
+    XCTAssertEqual(plan.rows[0].importedValue, "Imported")
+    XCTAssertEqual(plan.rows[0].keyId, key.id)
+  }
+
+  func testExportFlutterARBFlattensKeysAndSetsLocale() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let group = try await repo.addGroup(workspaceId: workspace, name: "profile", parentId: root.id)
+    let key = try await repo.addTranslation(key: "title", groupId: group.id, workspaceId: workspace, excludedApps: [])
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: "Hello", translatedBy: "test", appId: nil)
+
+    let arb = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: app.id,
+      lang: "en",
+      format: .arb
+    )
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arb.utf8)) as? [String: Any])
+    XCTAssertEqual(object["@@locale"] as? String, "en")
+    XCTAssertEqual(object["profile_title"] as? String, "Hello")
   }
 
   func testExportUsesNestedJSONAndAppOverride() async throws {
