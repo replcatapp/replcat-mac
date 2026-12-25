@@ -42,7 +42,7 @@ struct AppTranslationImportSection: View {
             .foregroundStyle(.secondary)
         } else {
           Text(
-            "Pick a JSON, XML, ARB, or .strings file. In the review step you'll choose which apps get each translation (all apps are selected by default)."
+            "Pick a JSON, XML, ARB, .strings, or .stringsdict file. Plural files import as canonical JSON in the workspace. In review you'll choose target apps (all selected by default)."
           )
           .font(.caption)
           .foregroundStyle(.secondary)

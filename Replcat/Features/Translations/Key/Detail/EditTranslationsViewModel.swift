@@ -14,6 +14,7 @@ class EditTranslationsViewModel {
   private let valueUsecase: TranslationValueUsecase
   private let listAppsUsecase: ListWorkspaceAppsUsecase
   private let aiTranslationUsecase: AITranslationUsecase
+  private let translationRepo: WSTranslationRepo
 
   init(
     getWorkspaceUsecase: GetWorkspaceUsecase,
@@ -21,18 +22,28 @@ class EditTranslationsViewModel {
     valueUsecase: TranslationValueUsecase,
     listAppsUsecase: ListWorkspaceAppsUsecase,
     aiTranslationUsecase: AITranslationUsecase,
+    translationRepo: WSTranslationRepo
   ) {
     self.getWorkspaceUsecase = getWorkspaceUsecase
     self.langUsecase = langUsecase
     self.valueUsecase = valueUsecase
     self.listAppsUsecase = listAppsUsecase
     self.aiTranslationUsecase = aiTranslationUsecase
+    self.translationRepo = translationRepo
   }
 
   var languages: ViewState<[WSLangDTO]> = .loading()
   var workspaceApps: ViewState<[WSAppDTO]> = .loading()
   var defaultLang: String = ""
   private var values: [String: String] = [:]
+  private var pluralDrafts: [String: TranslationPluralDraft] = [:]
+
+  /// When true, each language is stored as plural JSON instead of plain text.
+  var isPluralKey: Bool = false
+  var pluralArgument: String = "count"
+  var pluralKind: LocalizationPluralKind = .cardinal
+  var pluralSaveError: String?
+  var exportPathSegments: [String] = []
 
   /// appId -> lang code -> override text. A lang code present here (even
   /// as "") means that app is customized for that language; absent means
@@ -61,6 +72,41 @@ class EditTranslationsViewModel {
 
   func setValue(_ value: String, for code: String) {
     values[code] = value
+  }
+
+  func pluralDraft(for code: String) -> TranslationPluralDraft {
+    pluralDrafts[code] ?? TranslationPluralDraft()
+  }
+
+  func setPluralDraft(_ draft: TranslationPluralDraft, for code: String) {
+    var updated = draft
+    updated.argument = pluralArgument
+    updated.kind = pluralKind
+    pluralDrafts[code] = updated
+  }
+
+  func setIsPluralKey(_ enabled: Bool) {
+    guard let langs = languages.data else {
+      isPluralKey = enabled
+      return
+    }
+    if enabled, !isPluralKey {
+      for lang in langs {
+        let seed = values[lang.code] ?? ""
+        pluralDrafts[lang.code] = TranslationPluralDraft(plainText: seed)
+      }
+      pluralArgument = "count"
+      pluralKind = .cardinal
+    } else if !enabled, isPluralKey {
+      for lang in langs {
+        let draft = pluralDrafts[lang.code] ?? TranslationPluralDraft()
+        let fallback = draft.other.isEmpty ? draft.one : draft.other
+        values[lang.code] = fallback
+      }
+      pluralDrafts = [:]
+    }
+    isPluralKey = enabled
+    pluralSaveError = nil
   }
 
   /// nil means this app isn't customized for this language - it falls
@@ -94,7 +140,19 @@ class EditTranslationsViewModel {
     overrideValues[appId]?[code] = nil
   }
 
-  func load(workspaceId: UUID, keyId: UUID) {
+  /// Unsaved text as it would be written on save (for export preview).
+  func storedValueForPreview(lang code: String) -> String {
+    if isPluralKey {
+      var draft = pluralDraft(for: code)
+      draft.argument = pluralArgument
+      draft.kind = pluralKind
+      return (try? draft.encodeToStoredValue()) ?? ""
+    }
+    return values[code] ?? ""
+  }
+
+  func load(workspaceId: UUID, key: TranslationKeyDTO) {
+    let keyId = key.id
     languages = .loading()
     workspaceApps = .loading()
     Task {
@@ -103,10 +161,13 @@ class EditTranslationsViewModel {
         async let addedLangsTask = langUsecase.getAddedLanguages(workspaceId: workspaceId)
         async let existingValuesTask = valueUsecase.getValues(forKeyId: keyId)
         async let appsTask = listAppsUsecase.list(workspaceId: workspaceId)
+        async let groupsTask = translationRepo.fetchAllGroups(workspaceId: workspaceId)
 
-        let (workspace, addedLangs, existingValues, apps) = try await (
-          workspaceTask, addedLangsTask, existingValuesTask, appsTask
+        let (workspace, addedLangs, existingValues, apps, groups) = try await (
+          workspaceTask, addedLangsTask, existingValuesTask, appsTask, groupsTask
         )
+        let groupsById = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        let pathSegments = AppTranslationPathing.fullPath(for: key, groupsById: groupsById)
 
         let activeLangs = addedLangs.values
           .filter { $0.active }
@@ -120,22 +181,46 @@ class EditTranslationsViewModel {
         var initialOverrides: [UUID: [String: String]] = [:]
         var initialOverrideKeys: Set<OverrideKey> = []
 
+        var detectedPlural = false
+        var sharedArgument = "count"
+        var sharedKind = LocalizationPluralKind.cardinal
+        var initialPluralDrafts: [String: TranslationPluralDraft] = [:]
+
         for value in existingValues {
           if let appId = value.appId {
             initialOverrides[appId, default: [:]][value.lang] = value.value
             initialOverrideKeys.insert(OverrideKey(appId: appId, lang: value.lang))
           } else {
             initialValues[value.lang] = value.value
+            if let draft = TranslationPluralDraft.fromStoredValue(value.value) {
+              detectedPlural = true
+              initialPluralDrafts[value.lang] = draft
+              sharedArgument = draft.argument
+              sharedKind = draft.kind
+            }
+          }
+        }
+
+        if detectedPlural {
+          for lang in activeLangs where initialPluralDrafts[lang.code] == nil {
+            initialPluralDrafts[lang.code] = TranslationPluralDraft(
+              plainText: initialValues[lang.code] ?? ""
+            )
           }
         }
 
         await MainActor.run {
           self.defaultLang = workspace.defLang
           self.values = initialValues
+          self.isPluralKey = detectedPlural
+          self.pluralDrafts = initialPluralDrafts
+          self.pluralArgument = sharedArgument
+          self.pluralKind = sharedKind
           self.overrideValues = initialOverrides
           self.originalOverrideKeys = initialOverrideKeys
           self.languages = .success(data: activeLangs)
           self.workspaceApps = .success(data: apps)
+          self.exportPathSegments = pathSegments
         }
       } catch {
         await MainActor.run {
@@ -152,7 +237,13 @@ class EditTranslationsViewModel {
     mode: AITranslationFillMode
   ) {
     guard let langs = languages.data else { return }
-    let source = values[defaultLang]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let source: String
+    if isPluralKey {
+      let draft = pluralDrafts[defaultLang] ?? TranslationPluralDraft()
+      source = draft.other.trimmingCharacters(in: .whitespacesAndNewlines)
+    } else {
+      source = values[defaultLang]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
     guard !source.isEmpty else {
       aiTranslateResult = .failure(error: TranslationAIError.emptySourceText.localizedDescription)
       return
@@ -191,11 +282,31 @@ class EditTranslationsViewModel {
 
   func save(keyId: UUID) {
     guard let langs = languages.data else { return }
+    pluralSaveError = nil
+    if isPluralKey {
+      for lang in langs {
+        var draft = pluralDraft(for: lang.code)
+        draft.argument = pluralArgument
+        draft.kind = pluralKind
+        if let error = draft.validationError {
+          pluralSaveError = "\(lang.name): \(error)"
+          return
+        }
+      }
+    }
     saveResult = .loading()
     Task {
       do {
         for lang in langs {
-          let value = values[lang.code] ?? ""
+          let value: String
+          if isPluralKey {
+            var draft = pluralDraft(for: lang.code)
+            draft.argument = pluralArgument
+            draft.kind = pluralKind
+            value = try draft.encodeToStoredValue()
+          } else {
+            value = values[lang.code] ?? ""
+          }
           _ = try await valueUsecase.save(keyId: keyId, lang: lang.code, value: value)
         }
 

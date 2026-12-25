@@ -34,6 +34,16 @@ enum TranslationExportFormat: String, CaseIterable, Identifiable {
     }
   }
 
+  var exportPreviewKeyLabel: String {
+    switch self {
+    case .xml: return "XML name"
+    case .strings: return ".strings key"
+    case .stringsdict: return ".stringsdict key"
+    case .json: return "JSON path"
+    case .arb: return "ARB key"
+    }
+  }
+
   /// Flattened `group_key` resource names (Android XML, Flutter ARB).
   var usesFlatResourceNames: Bool {
     switch self {
@@ -102,6 +112,7 @@ enum AppTranslationExportError: LocalizedError, Equatable {
   case invalidPlaceholder(keyPath: String, reason: LocalizationFormatPlaceholderError)
   case unsupportedPluralMessage(keyPath: String)
   case invalidPluralMessage(keyPath: String, reason: LocalizationPluralMessageError)
+  case plainKeyNotInStringsDict(keyPath: String)
   case noPluralEntriesForStringsDict
 
   var errorDescription: String? {
@@ -116,6 +127,8 @@ enum AppTranslationExportError: LocalizedError, Equatable {
       return "Translation at \(keyPath) is a plural message and can't be exported in this format. Use ARB (Flutter), XML (Android), or .stringsdict (iOS)."
     case .invalidPluralMessage(let keyPath, let reason):
       return "Translation at \(keyPath): \(reason.errorDescription ?? "Invalid plural message.")"
+    case .plainKeyNotInStringsDict(let keyPath):
+      return "Translation at \(keyPath) is a plain string and isn't included in .stringsdict. Use .strings for this key."
     case .noPluralEntriesForStringsDict:
       return "No plural translations to export. Add plural messages or export .strings for plain keys."
     }
@@ -167,6 +180,21 @@ class ExportAppTranslationsUsecase {
   private enum ResolvedExportValue {
     case plain(String)
     case plural(LocalizationPluralMessage)
+  }
+
+  /// Live preview for one key while editing (unsaved text in `storedValue`).
+  static func previewEntry(
+    path: [String],
+    storedValue: String,
+    format: TranslationExportFormat
+  ) throws -> AppTranslationExportPreviewRow {
+    let exportedKey = exportedKey(for: path, format: format)
+    let exportedValue = try exportedValue(storedValue, format: format, keyPath: path)
+    return AppTranslationExportPreviewRow(
+      workspacePath: AppTranslationPathing.displayPath(path),
+      exportedKey: exportedKey,
+      exportedValue: exportedValue
+    )
   }
 
   func preview(
@@ -265,7 +293,7 @@ class ExportAppTranslationsUsecase {
       case .json, .arb:
         return rendered
       case .stringsdict:
-        throw AppTranslationExportError.unsupportedPluralMessage(
+        throw AppTranslationExportError.plainKeyNotInStringsDict(
           keyPath: AppTranslationPathing.displayPath(keyPath)
         )
       }

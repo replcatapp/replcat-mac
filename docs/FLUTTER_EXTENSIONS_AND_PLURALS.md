@@ -132,9 +132,9 @@ Plural rules follow **platform locale data**, not 1:1 category names across Andr
 ## Limitations (current release)
 
 - No automatic copy into Xcode / Gradle project paths.
-- No ARB plural / `@` metadata import.
-- No `.stringsdict` import; ARB plural objects not imported from files.
-- Editor does not yet offer a dedicated plural UI — authors can paste canonical JSON for prototyping.
+- ARB **ICU plural strings** and Android **`<plurals>`** import to canonical JSON; **`.stringsdict`** import supported.
+- ARB object-shaped plural entries (non-string values) are still rejected.
+- **Edit key → “Plural message”** toggles structured forms (argument, one/other, optional categories) per language.
 
 ---
 

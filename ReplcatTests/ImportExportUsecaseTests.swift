@@ -31,6 +31,110 @@ final class ImportExportUsecaseTests: XCTestCase {
     XCTAssertEqual(TranslationExportFormat.xml.suggestedFileName(platformId: SupportedPlatforms.ANDROID.id, lang: "fr", isDefaultLang: false), "strings-fr.xml")
   }
 
+  func testImportARBICUPluralRoundTrip() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "items", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let original = try LocalizationPluralMessage(
+      argument: "count",
+      kind: .cardinal,
+      forms: [.one: "%1$d item", .other: "%1$d items"]
+    ).encodeToStorageJSON()
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: original, translatedBy: "test", appId: nil)
+
+    let arb = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: app.id,
+      lang: "en",
+      format: .arb
+    )
+    let importer = ImportAppTranslationsUsecase(
+      repo: repo,
+      valueUsecase: TranslationValueUsecase(repo: repo),
+      listAppsUsecase: ListWorkspaceAppsUsecase(repo: WSAppsRepoImpl(localSource: WSAppsLocalDataSource(context: stack.makeContext())))
+    )
+    let plan = try await importer.prepare(
+      workspaceId: workspace,
+      lang: "en",
+      defaultLang: "en",
+      format: .arb,
+      content: arb
+    )
+    XCTAssertEqual(plan.rows.count, 1)
+    guard case .success(.plural(let imported)) = LocalizationPluralMessage.parseStoredValue(plan.rows[0].importedValue) else {
+      return XCTFail("Expected imported plural JSON")
+    }
+    XCTAssertEqual(imported.forms[.one], "%1$d item")
+    XCTAssertEqual(imported.forms[.other], "%1$d items")
+  }
+
+  func testImportAndroidPluralsXML() async throws {
+    let workspace = UUID()
+    _ = try await repoApp(name: "Android", workspaceId: workspace, platform: SupportedPlatforms.ANDROID.id)
+    let xml = """
+    <?xml version="1.0" encoding="utf-8"?>
+    <resources>
+      <plurals name="inbox">
+        <item quantity="one">%d message</item>
+        <item quantity="other">%d messages</item>
+      </plurals>
+    </resources>
+    """
+    let importer = ImportAppTranslationsUsecase(
+      repo: repo,
+      valueUsecase: TranslationValueUsecase(repo: repo),
+      listAppsUsecase: ListWorkspaceAppsUsecase(repo: WSAppsRepoImpl(localSource: WSAppsLocalDataSource(context: stack.makeContext())))
+    )
+    let plan = try await importer.prepare(
+      workspaceId: workspace,
+      lang: "en",
+      format: .xml,
+      content: xml
+    )
+    XCTAssertEqual(plan.rows.count, 1)
+    guard case .success(.plural(let message)) = LocalizationPluralMessage.parseStoredValue(plan.rows[0].importedValue) else {
+      return XCTFail("Expected plural from XML")
+    }
+    XCTAssertEqual(message.forms[.other], "%d messages")
+  }
+
+  func testImportStringsDictRoundTrip() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(name: "iOS", workspaceId: workspace, platform: SupportedPlatforms.IOS.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "items", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let stored = try LocalizationPluralMessage(
+      argument: "count",
+      kind: .cardinal,
+      forms: [.one: "%1$d item", .other: "%1$d items"]
+    ).encodeToStorageJSON()
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: stored, translatedBy: "test", appId: nil)
+
+    let exported = try await ExportAppTranslationsUsecase(repo: repo).export(
+      workspaceId: workspace,
+      appId: app.id,
+      lang: "en",
+      format: .stringsdict
+    )
+    let importer = ImportAppTranslationsUsecase(
+      repo: repo,
+      valueUsecase: TranslationValueUsecase(repo: repo),
+      listAppsUsecase: ListWorkspaceAppsUsecase(repo: WSAppsRepoImpl(localSource: WSAppsLocalDataSource(context: stack.makeContext())))
+    )
+    let plan = try await importer.prepare(
+      workspaceId: workspace,
+      lang: "en",
+      defaultLang: "en",
+      format: .stringsdict,
+      content: exported
+    )
+    guard case .success(.plural(let imported)) = LocalizationPluralMessage.parseStoredValue(plan.rows[0].importedValue) else {
+      return XCTFail("Expected plural from stringsdict import")
+    }
+    XCTAssertEqual(imported.forms[.other], "%1$d items")
+  }
+
   func testImportARBMatchesWorkspaceKeys() async throws {
     let workspace = UUID()
     _ = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)

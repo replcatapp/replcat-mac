@@ -99,7 +99,7 @@ Import **canonicalizes** placeholders after unescape (`canonicalizeImported`) so
 - **When:** iOS apps with plural messages stored as canonical JSON in the workspace.
 - **Shape:** XML plist from `PropertyListSerialization`; one top-level key per dot-path (same as `.strings`).
 - **Plain strings:** omitted — export `.strings` for those keys separately.
-- **Import:** not supported yet.
+- **Import:** plist → canonical plural JSON (`LocalizationPluralImport`).
 
 ### JSON
 
@@ -115,7 +115,7 @@ Import **canonicalizes** placeholders after unescape (`canonicalizeImported`) so
 - **Structure:** JSON object with required `@@locale` plus one string field per message. Metadata keys (`@…`) are not emitted yet.
 - **Escaping:** standard JSON string escaping via `JSONSerialization`.
 - **Placeholders:** rendered like JSON (`%s`, `%d`, …). ICU `{count, plural, …}` and plural ARB objects are **not** supported yet — see [#43](https://github.com/replcatapp/replcat-mac/issues/43).
-- **Import:** parses ARB JSON; skips `@@locale` and `@` metadata; rejects non-string values (plurals) with a clear error.
+- **Import:** parses ARB JSON; skips `@@locale` and `@` metadata; **ICU plural strings** become canonical plural JSON.
 - **Plurals / extensions:** design and roadmap — [FLUTTER_EXTENSIONS_AND_PLURALS.md](./FLUTTER_EXTENSIONS_AND_PLURALS.md).
 
 ---
@@ -198,7 +198,7 @@ Malformed or unsupported placeholders fail export via `invalidPlaceholder(keyPat
 | Area | File |
 | ---- | ---- |
 | Canonical placeholders | `Replcat/Data/Usecase/Workspace/Translations/LocalizationFormatPlaceholder.swift` |
-| Plural model (#43) | `Replcat/Data/Usecase/Workspace/Translations/LocalizationPluralMessage.swift`, `docs/FLUTTER_EXTENSIONS_AND_PLURALS.md` |
+| Plural model (#43) | `LocalizationPluralMessage.swift`, `LocalizationPluralExport.swift`, `LocalizationPluralImport.swift`, `docs/FLUTTER_EXTENSIONS_AND_PLURALS.md` |
 | Export | `Replcat/Data/Usecase/Workspace/Translations/ExportAppTranslationsUsecase.swift` |
 | Paths | `Replcat/Data/Usecase/Workspace/Translations/AppTranslationPathing.swift` |
 | Import | `Replcat/Data/Usecase/Workspace/Translations/ImportAppTranslationsUsecase.swift` |
