@@ -96,6 +96,31 @@ final class ImportExportUsecaseTests: XCTestCase {
     XCTAssertFalse(json.contains("Title"))
   }
 
+  func testExportRejectsStoredPluralUntilExporterExists() async throws {
+    let workspace = UUID()
+    let app = try await repoApp(name: "Flutter", workspaceId: workspace, platform: SupportedPlatforms.FLUTTER.id)
+    let root = try await repo.addDefGroup(workspaceId: workspace)
+    let key = try await repo.addTranslation(key: "items", groupId: root.id, workspaceId: workspace, excludedApps: [])
+    let plural = try LocalizationPluralMessage(
+      argument: "count",
+      kind: .cardinal,
+      forms: [.one: "%1$d item", .other: "%1$d items"]
+    ).encodeToStorageJSON()
+    _ = try await repo.upsertValue(keyId: key.id, lang: "en", value: plural, translatedBy: "test", appId: nil)
+
+    do {
+      _ = try await ExportAppTranslationsUsecase(repo: repo).export(
+        workspaceId: workspace,
+        appId: app.id,
+        lang: "en",
+        format: .arb
+      )
+      XCTFail("Expected plural export to fail")
+    } catch let error as AppTranslationExportError {
+      XCTAssertEqual(error, .unsupportedPluralMessage(keyPath: "items"))
+    }
+  }
+
   func testExportFailsWithKeyPathForMalformedPlaceholder() async throws {
     let workspace = UUID()
     let app = try await repoApp(

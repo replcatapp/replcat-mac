@@ -94,6 +94,8 @@ enum AppTranslationExportError: LocalizedError, Equatable {
   case conflictingPath(String)
   case invalidJSON
   case invalidPlaceholder(keyPath: String, reason: LocalizationFormatPlaceholderError)
+  case unsupportedPluralMessage(keyPath: String)
+  case invalidPluralMessage(keyPath: String, reason: LocalizationPluralMessageError)
 
   var errorDescription: String? {
     switch self {
@@ -103,6 +105,10 @@ enum AppTranslationExportError: LocalizedError, Equatable {
       return "Couldn't build JSON for this export."
     case .invalidPlaceholder(let keyPath, let reason):
       return "Translation at \(keyPath): \(reason.errorDescription ?? "Invalid format placeholder.")"
+    case .unsupportedPluralMessage(let keyPath):
+      return "Translation at \(keyPath) is a plural message. Plural export is not available yet — see docs/FLUTTER_EXTENSIONS_AND_PLURALS.md."
+    case .invalidPluralMessage(let keyPath, let reason):
+      return "Translation at \(keyPath): \(reason.errorDescription ?? "Invalid plural message.")"
     }
   }
 }
@@ -248,6 +254,15 @@ class ExportAppTranslationsUsecase {
     format: TranslationExportFormat,
     keyPath: [String]
   ) throws -> String {
+    let displayPath = AppTranslationPathing.displayPath(keyPath)
+    switch LocalizationPluralMessage.parseStoredValue(value) {
+    case .success(.plural):
+      throw AppTranslationExportError.unsupportedPluralMessage(keyPath: displayPath)
+    case .success(.plain):
+      break
+    case .failure(let reason):
+      throw AppTranslationExportError.invalidPluralMessage(keyPath: displayPath, reason: reason)
+    }
     switch LocalizationFormatPlaceholder.render(value, for: format) {
     case .success(let rendered):
       return rendered

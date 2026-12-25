@@ -108,6 +108,7 @@ Import **canonicalizes** placeholders after unescape (`canonicalizeImported`) so
 - **Escaping:** standard JSON string escaping via `JSONSerialization`.
 - **Placeholders:** rendered like JSON (`%s`, `%d`, …). ICU `{count, plural, …}` and plural ARB objects are **not** supported yet — see [#43](https://github.com/replcatapp/replcat-mac/issues/43).
 - **Import:** parses ARB JSON; skips `@@locale` and `@` metadata; rejects non-string values (plurals) with a clear error.
+- **Plurals / extensions:** design and roadmap — [FLUTTER_EXTENSIONS_AND_PLURALS.md](./FLUTTER_EXTENSIONS_AND_PLURALS.md).
 
 ---
 
@@ -189,6 +190,7 @@ Malformed or unsupported placeholders fail export via `invalidPlaceholder(keyPat
 | Area | File |
 | ---- | ---- |
 | Canonical placeholders | `Replcat/Data/Usecase/Workspace/Translations/LocalizationFormatPlaceholder.swift` |
+| Plural model (#43) | `Replcat/Data/Usecase/Workspace/Translations/LocalizationPluralMessage.swift`, `docs/FLUTTER_EXTENSIONS_AND_PLURALS.md` |
 | Export | `Replcat/Data/Usecase/Workspace/Translations/ExportAppTranslationsUsecase.swift` |
 | Paths | `Replcat/Data/Usecase/Workspace/Translations/AppTranslationPathing.swift` |
 | Import | `Replcat/Data/Usecase/Workspace/Translations/ImportAppTranslationsUsecase.swift` |
