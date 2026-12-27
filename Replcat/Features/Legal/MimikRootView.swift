@@ -7,7 +7,13 @@ import SwiftUI
 
 struct ReplcatRootView: View {
   @EnvironmentObject var router: AppNavigationRouter
-  @State private var termsAccepted = ReplcatTermsPreferences.hasAcceptedCurrentTerms
+  @AppStorage(ReplcatTermsPreferences.acceptedVersionUserDefaultsKey)
+  private var acceptedTermsVersion = ""
+
+  private var termsAccepted: Bool {
+    ReplcatTermsPreferences.migrateLegacyAcceptanceIfNeeded()
+    return acceptedTermsVersion == ReplcatTerms.currentVersion
+  }
 
   var body: some View {
     Group {
@@ -16,7 +22,7 @@ struct ReplcatRootView: View {
           .replcatIssueReporting()
       } else {
         TermsOfUseScreen {
-          termsAccepted = true
+          // `acceptCurrentTerms()` updates `@AppStorage` and shows the main UI.
         }
       }
     }

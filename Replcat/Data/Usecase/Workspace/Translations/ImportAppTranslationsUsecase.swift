@@ -36,7 +36,10 @@ class ImportAppTranslationsUsecase {
       // JSON already expresses groups as nested objects. Only flattened
       // formats need underscore-based hierarchy reconstruction.
       let path = entry.path
-      return (path: path, value: entry.value, originalKey: format == .xml ? entry.path.joined(separator: "_") : nil)
+      let flatKey = format.usesFlatResourceNames
+        ? AppTranslationPathing.androidResourceName(from: path)
+        : nil
+      return (path: path, value: entry.value, originalKey: flatKey)
     }
     guard !parsed.isEmpty else { throw AppTranslationImportError.emptyFile }
 
@@ -126,7 +129,9 @@ class ImportAppTranslationsUsecase {
       return .appleStrings
     case .xml:
       return .androidXML
-    case .json:
+    case .json, .arb:
+      return .replcatCanonical
+    case .stringsdict:
       return .replcatCanonical
     }
   }
@@ -137,14 +142,38 @@ class ImportAppTranslationsUsecase {
   ) throws -> [(path: [String], value: String)] {
     let hint = sourceHint(for: format)
     return try entries.map { entry in
-      switch LocalizationFormatPlaceholder.canonicalize(entry.value, assuming: hint) {
-      case .success(let value):
-        return (entry.path, value)
-      case .failure(let error):
-        throw AppTranslationImportError.invalidPlaceholder(
-          keyPath: AppTranslationPathing.displayPath(entry.path),
-          reason: error
+      switch LocalizationPluralMessage.parseStoredValue(entry.value) {
+      case .success(.plural(let message)):
+        var forms: [LocalizationPluralCategory: String] = [:]
+        for (category, form) in message.forms {
+          switch LocalizationFormatPlaceholder.canonicalize(form, assuming: hint) {
+          case .success(let value):
+            forms[category] = value
+          case .failure(let error):
+            throw AppTranslationImportError.invalidPlaceholder(
+              keyPath: AppTranslationPathing.displayPath(entry.path),
+              reason: error
+            )
+          }
+        }
+        let updated = LocalizationPluralMessage(
+          argument: message.argument,
+          kind: message.kind,
+          forms: forms
         )
+        return (entry.path, try updated.encodeToStorageJSON())
+      case .success(.plain(let text)):
+        switch LocalizationFormatPlaceholder.canonicalize(text, assuming: hint) {
+        case .success(let value):
+          return (entry.path, value)
+        case .failure(let error):
+          throw AppTranslationImportError.invalidPlaceholder(
+            keyPath: AppTranslationPathing.displayPath(entry.path),
+            reason: error
+          )
+        }
+      case .failure(let reason):
+        throw AppTranslationImportError.invalidFile(reason.errorDescription ?? "Invalid plural value.")
       }
     }
   }
@@ -247,6 +276,10 @@ class ImportAppTranslationsUsecase {
       return try Self.parseAppleStrings(content)
     case .xml:
       return try Self.parseAndroidXML(content)
+    case .arb:
+      return try Self.parseARB(content)
+    case .stringsdict:
+      return try Self.parseAppleStringsDict(content)
     }
   }
 
@@ -266,6 +299,110 @@ class ImportAppTranslationsUsecase {
       throw AppTranslationImportError.invalidFile("Couldn't read JSON. Check the file format.")
     }
     return flattenJSON(root).sorted { AppTranslationPathing.dotPath($0.path) < AppTranslationPathing.dotPath($1.path) }
+  }
+
+  private static func arbStoredValue(
+    forKey key: String,
+    string: String,
+    metadata: Any?
+  ) throws -> String {
+    guard LocalizationPluralImport.isICUPluralMessage(string) else {
+      return string
+    }
+    let placeholderType = arbPlaceholderType(from: metadata)
+    do {
+      return try LocalizationPluralImport.storageJSON(fromICU: string, placeholderType: placeholderType)
+    } catch let error as LocalizationPluralImportError {
+      throw AppTranslationImportError.invalidFile(
+        "Entry \"\(key)\": \(error.errorDescription ?? "Invalid ICU plural.")"
+      )
+    } catch let error as LocalizationPluralMessageError {
+      throw AppTranslationImportError.invalidFile(
+        "Entry \"\(key)\": \(error.errorDescription ?? "Invalid plural.")"
+      )
+    }
+  }
+
+  private static func arbPlaceholderType(from metadata: Any?) -> String? {
+    guard let meta = metadata as? [String: Any],
+          let placeholders = meta["placeholders"] as? [String: Any]
+    else { return nil }
+    for (_, raw) in placeholders {
+      guard let spec = raw as? [String: Any], let type = spec["type"] as? String else { continue }
+      return type
+    }
+    return nil
+  }
+
+  private static func parseAppleStringsDict(_ content: String) throws -> [(path: [String], value: String)] {
+    guard let data = content.data(using: .utf8) else {
+      throw AppTranslationImportError.invalidFile("Couldn't read .stringsdict.")
+    }
+    var format = PropertyListSerialization.PropertyListFormat.xml
+    let plist: Any
+    do {
+      plist = try PropertyListSerialization.propertyList(from: data, options: [], format: &format)
+    } catch {
+      throw AppTranslationImportError.invalidFile("Couldn't parse .stringsdict.")
+    }
+    guard let root = plist as? [String: Any] else {
+      throw AppTranslationImportError.invalidFile("Couldn't parse .stringsdict.")
+    }
+    var entries: [(path: [String], value: String)] = []
+    for key in root.keys.sorted() {
+      guard let dict = root[key] as? [String: Any] else { continue }
+      do {
+        let storage = try LocalizationPluralImport.storageJSON(fromStringsDictEntry: dict)
+        let path = key.split(separator: ".").map(String.init)
+        entries.append((path.isEmpty ? [key] : path, storage))
+      } catch let error as LocalizationPluralImportError {
+        throw AppTranslationImportError.invalidFile(
+          "Key \"\(key)\": \(error.errorDescription ?? "Invalid plural entry.")"
+        )
+      }
+    }
+    if entries.isEmpty {
+      throw AppTranslationImportError.invalidFile("No plural entries found in .stringsdict.")
+    }
+    return entries
+  }
+
+  private static func parseARB(_ content: String) throws -> [(path: [String], value: String)] {
+    guard let data = content.data(using: .utf8) else {
+      throw AppTranslationImportError.invalidFile("Couldn't read ARB. Check the file format.")
+    }
+    let object: [String: Any]
+    do {
+      guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        throw AppTranslationImportError.invalidFile("Couldn't read ARB. Check the file format.")
+      }
+      object = root
+    } catch let error as AppTranslationImportError {
+      throw error
+    } catch {
+      throw AppTranslationImportError.invalidFile("Couldn't read ARB. Check the file format.")
+    }
+
+    var entries: [(path: [String], value: String)] = []
+    for key in object.keys.sorted() where !key.hasPrefix("@") {
+      guard let value = object[key] else { continue }
+      if let string = value as? String {
+        let stored = try arbStoredValue(
+          forKey: key,
+          string: string,
+          metadata: object["@\(key)"]
+        )
+        entries.append(([key], stored))
+      } else {
+        throw AppTranslationImportError.invalidFile(
+          "Entry \"\(key)\" must be a string (plain or ICU plural)."
+        )
+      }
+    }
+    if entries.isEmpty {
+      throw AppTranslationImportError.invalidFile("No translation entries found in the ARB file.")
+    }
+    return entries
   }
 
   private static func flattenJSON(
@@ -334,8 +471,46 @@ class ImportAppTranslationsUsecase {
       // with the existing group/key convention.
       entries.append(([name], value))
     }
+    entries.append(contentsOf: try parseAndroidPlurals(content))
     if entries.isEmpty {
-      throw AppTranslationImportError.invalidFile("No <string> entries found in the XML file.")
+      throw AppTranslationImportError.invalidFile("No <string> or <plurals> entries found in the XML file.")
+    }
+    return entries
+  }
+
+  private static func parseAndroidPlurals(_ content: String) throws -> [(path: [String], value: String)] {
+    let blockPattern = #"<plurals\s+name="([^"]+)"[^>]*>([\s\S]*?)</plurals>"#
+    guard let blockRegex = try? NSRegularExpression(pattern: blockPattern) else {
+      return []
+    }
+    let itemPattern = #"<item\s+quantity="([^"]+)"[^>]*>([\s\S]*?)</item>"#
+    guard let itemRegex = try? NSRegularExpression(pattern: itemPattern) else {
+      return []
+    }
+    var entries: [(path: [String], value: String)] = []
+    let fullRange = NSRange(content.startIndex..., in: content)
+    blockRegex.enumerateMatches(in: content, options: [], range: fullRange) { match, _, _ in
+      guard let match, match.numberOfRanges == 3,
+            let nameRange = Range(match.range(at: 1), in: content),
+            let bodyRange = Range(match.range(at: 2), in: content)
+      else { return }
+      let name = String(content[nameRange])
+      let body = String(content[bodyRange])
+      var items: [(String, String)] = []
+      let bodyNSRange = NSRange(body.startIndex..., in: body)
+      itemRegex.enumerateMatches(in: body, options: [], range: bodyNSRange) { itemMatch, _, _ in
+        guard let itemMatch, itemMatch.numberOfRanges == 3,
+              let quantityRange = Range(itemMatch.range(at: 1), in: body),
+              let valueRange = Range(itemMatch.range(at: 2), in: body)
+        else { return }
+        let quantity = String(body[quantityRange])
+        let value = unescapeAndroidXML(String(body[valueRange]))
+        items.append((quantity, value))
+      }
+      guard let json = try? LocalizationPluralImport.storageJSON(fromAndroidPlurals: name, items: items) else {
+        return
+      }
+      entries.append(([name], json))
     }
     return entries
   }
@@ -395,9 +570,9 @@ private struct PathIndex {
 
   func key(forPath path: [String], format: TranslationExportFormat) -> TranslationKeyDTO? {
     switch format {
-    case .xml:
+    case .xml, .arb:
       return byAndroidName[AppTranslationPathing.androidResourceName(from: path)]
-    case .json, .strings:
+    case .json, .strings, .stringsdict:
       return bySegments[path]
     }
   }

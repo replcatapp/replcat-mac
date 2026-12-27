@@ -34,6 +34,10 @@ struct AppDetailScreen: View {
   @State private var isExporting = false
   @State private var exportError: String?
   @State private var showExportedToast = false
+  @State private var previewRows: [AppTranslationExportPreviewRow] = []
+  @State private var isLoadingPreview = false
+  @State private var previewError: String?
+  @State private var previewLoadToken = UUID()
 
   init(app: WSAppDTO) {
     self.app = app
@@ -93,6 +97,9 @@ struct AppDetailScreen: View {
     .onAppear {
       viewModel.load(workspaceId: app.workspaceId)
     }
+    .onChange(of: viewModel.defaultLang) { _, _ in reloadExportPreview() }
+    .onChange(of: selectedLang) { _, _ in reloadExportPreview() }
+    .onChange(of: selectedFormat) { _, _ in reloadExportPreview() }
   }
 
   private var appInfoSection: some View {
@@ -225,6 +232,52 @@ struct AppDetailScreen: View {
             .font(.caption)
             .foregroundColor(AppColors.danger)
         }
+
+        AppExportGuidanceView(platformId: app.appPlatformId, format: selectedFormat)
+
+        AppExportPreviewSection(
+          rows: previewRows,
+          format: selectedFormat,
+          isLoading: isLoadingPreview,
+          error: previewError
+        )
+      }
+      .onAppear {
+        reloadExportPreview()
+      }
+    }
+  }
+
+  private func reloadExportPreview() {
+    let lang = selectedLang.isEmpty ? viewModel.defaultLang : selectedLang
+    guard !lang.isEmpty else { return }
+
+    let token = UUID()
+    previewLoadToken = token
+    isLoadingPreview = true
+    previewError = nil
+
+    Task {
+      do {
+        let rows = try await exportUsecase.preview(
+          workspaceId: app.workspaceId,
+          appId: app.id,
+          lang: lang,
+          format: selectedFormat
+        )
+        await MainActor.run {
+          guard previewLoadToken == token else { return }
+          previewRows = rows
+          isLoadingPreview = false
+        }
+      } catch {
+        await MainActor.run {
+          guard previewLoadToken == token else { return }
+          previewRows = []
+          isLoadingPreview = false
+          previewError = (error as? LocalizedError)?.errorDescription
+            ?? "Couldn't build the export preview."
+        }
       }
     }
   }
@@ -298,8 +351,9 @@ struct AppDetailScreen: View {
   private func allowedContentType(for format: TranslationExportFormat) -> UTType {
     switch format {
       case .xml: return .xml
-      case .json: return .json
+      case .json, .arb: return .json
       case .strings: return UTType(filenameExtension: "strings") ?? .plainText
+      case .stringsdict: return UTType(filenameExtension: "stringsdict") ?? .xml
     }
   }
 

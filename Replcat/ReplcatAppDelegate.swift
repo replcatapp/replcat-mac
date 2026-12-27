@@ -9,6 +9,7 @@ import AppKit
 /// Launchpad, etc.) focuses the existing window instead of opening another.
 final class ReplcatAppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
+    ReplcatTermsPreferences.migrateLegacyAcceptanceIfNeeded()
     ReplcatSessionCrashMonitor.shared.installHandlersIfNeeded()
   }
 

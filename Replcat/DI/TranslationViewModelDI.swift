@@ -28,7 +28,8 @@ extension Container {
         langUsecase: self.addLangUsecase(),
         valueUsecase: self.trslnValueUsecase(),
         listAppsUsecase: self.listWorkspaceAppsUsecase(),
-        aiTranslationUsecase: self.aiTranslationUsecase()
+        aiTranslationUsecase: self.aiTranslationUsecase(),
+        translationRepo: self.trslnRepo()
       )
     }
   }

@@ -21,11 +21,17 @@ class SupportedPlatforms {
     name: "React",
     icon: "React"
   )
+  static let FLUTTER = ReplcatPlatformType(
+    id: "flutter",
+    name: "Flutter",
+    icon: "Flutter"
+  )
   
   static let list: [ReplcatPlatformType] = [
     ANDROID,
     IOS,
-    REACT
+    REACT,
+    FLUTTER
   ]
   
   static func getImage(for platformId: String) -> String {
@@ -36,6 +42,8 @@ class SupportedPlatforms {
         return IOS.icon
       case REACT.id:
         return REACT.icon
+      case FLUTTER.id:
+        return FLUTTER.icon
       default:
         return ""
     }
